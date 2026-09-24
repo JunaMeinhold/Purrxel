@@ -5,8 +5,10 @@
 #include "purrxel/core/allocator.h"
 #include "purrxel/utils/fmutex.hpp"
 #include "purrxel/core/io/stream.hpp"
+#include "purrxel/core/bounding_box.hpp"
 #include "purrxel/core/point3.hpp"
 #include "purrxel/core/voxel/block.hpp"
+#include "purrxel/core/voxel/meshing/chunk_vertex_buffer.hpp"
 #include "purrxel/core/voxel/metadata/block_metadata_collection.hpp"
 #include "purrxel/utils/macros.hpp"
 
@@ -17,6 +19,8 @@ namespace Purrxel::Core::Voxel::Serialization
 
 namespace Purrxel::Core::Voxel
 {
+    class World;
+
     enum class InternalChunkFlags : uint8_t
     {
         None = 0,
@@ -44,6 +48,7 @@ namespace Purrxel::Core::Voxel
 
         int32_t DimId = 0;
         Point3 Position;
+        Core::BoundingBox BoundingBox;
 
         Block* Data = nullptr;
         uint8_t* MinY = nullptr;
@@ -52,11 +57,27 @@ namespace Purrxel::Core::Voxel
 
         Metadata::BlockMetadataCollection BlockMetadata;
 
+        Meshing::ChunkVertexBuffer OpaqueVertexBuffer;
+        Meshing::ChunkVertexBuffer TransparentVertexBuffer;
+
         fmutex _lock;
+
+        Chunk() = default;
+
+        Chunk(int32_t dimId, Point3 position, bool generated = false)
+        {
+            DimId = dimId;
+            Position = position;
+            Vector3 realPos = Vector3(position) * CHUNK_SIZE;
+            this->BoundingBox = Core::BoundingBox(realPos, realPos + Vector3(CHUNK_SIZE, CHUNK_SIZE, CHUNK_SIZE));
+            DiskDirty(generated);
+        }
 
         void AddRef() noexcept { refCount.fetch_add(1, std::memory_order_relaxed); }
 
         void Dispose(Chunk* self);
+
+        World* Map() const;
 
         bool InBuffer() const noexcept { return (flags & InternalChunkFlags::InBuffer) != InternalChunkFlags::None; }
 
@@ -146,6 +167,9 @@ namespace Purrxel::Core::Voxel
 
         void FreeMemory()
         {
+            InBuffer(false);
+            OpaqueVertexBuffer.Dispose();
+            TransparentVertexBuffer.Dispose();
             if (Data != nullptr)
             {
                 Purrxel_Free(Data);
@@ -183,6 +207,13 @@ namespace Purrxel::Core::Voxel
             }
             BlockMetadata.Release();
         }
+
+        void Unload(Chunk* self);
+
+        /// <summary>
+        /// Generates the chunk mesh
+        /// </summary>
+        void Update(Chunk* self);
 
         void SetBlockInternal(Block block, int32_t x, int32_t y, int32_t z);
 

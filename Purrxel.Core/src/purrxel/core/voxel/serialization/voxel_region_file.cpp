@@ -64,10 +64,10 @@ namespace Purrxel::Core::Voxel::Serialization
         region.WriteSegment(stream.Get(), lz4Stream.Get(), segment, pointInRegion);
     }
 
-    bool VoxelRegionFile::ReadSegment(ChunkSegment* segment)
+    bool VoxelRegionFile::ReadSegment(World* world, ChunkSegment* segment)
     {
         Point2 pointInRegion(segment->Position.X & 31, segment->Position.Y & 31);
-        return region.ReadSegment(stream.Get(), lz4Stream.Get(), segment, pointInRegion);
+        return region.ReadSegment(stream.Get(), lz4Stream.Get(), world, segment, pointInRegion);
     }
 
     bool VoxelRegionFile::Exists(Point2 position) const

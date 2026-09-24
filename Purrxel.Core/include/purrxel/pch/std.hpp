@@ -2,6 +2,8 @@
 #define STD_HPP
 
 #include <atomic>
+#include <bit>
+#include <filesystem>
 #include <cmath>
 #include <cstdint>
 #include <cstring>

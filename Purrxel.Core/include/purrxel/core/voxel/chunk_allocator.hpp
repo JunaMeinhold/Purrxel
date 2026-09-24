@@ -13,7 +13,7 @@ namespace Purrxel::Core::Voxel
 
         static int32_t AllocatedAmount() noexcept { return allocatedAmount; }
 
-        static Chunk* New();
+        static Chunk* New(int32_t dimId, Point3 position, bool generated = false);
         static void Free(Chunk* chunk);
         static void Dispose();
 

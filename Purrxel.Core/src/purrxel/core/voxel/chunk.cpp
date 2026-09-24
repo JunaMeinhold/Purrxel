@@ -1,6 +1,9 @@
 #include "purrxel/core/voxel/chunk.hpp"
 
 #include "purrxel/core/voxel/chunk_allocator.hpp"
+#include "purrxel/core/voxel/dimension_manager.hpp"
+#include "purrxel/core/voxel/meshing/voxel_mesh_factory.hpp"
+#include "purrxel/core/voxel/world.hpp"
 #include "purrxel/core/voxel/extensions.hpp"
 #include "purrxel/core/voxel/serialization/chunk_serializer.hpp"
 
@@ -12,6 +15,54 @@ namespace Purrxel::Core::Voxel
         if (count != 0) return;
 
         ChunkAllocator::Free(self);
+    }
+
+    World* Chunk::Map() const
+    {
+        return DimensionManager::GetWorld(DimId);
+    }
+
+    void Chunk::Unload(Chunk* self)
+    {
+        std::lock_guard<fmutex> lock(_lock);
+
+        InBuffer(false);
+        OpaqueVertexBuffer.Dispose();
+        TransparentVertexBuffer.Dispose();
+
+        DimensionManager::GetWorld(DimId)->Chunks->Remove(self);
+
+        if (Data != nullptr)
+        {
+            Purrxel_Free(Data);
+            Data = nullptr;
+        }
+        if (MinY != nullptr)
+        {
+            Purrxel_Free(MinY);
+            MinY = nullptr;
+        }
+
+        if (MaxY != nullptr)
+        {
+            Purrxel_Free(MaxY);
+            MaxY = nullptr;
+        }
+
+        BlockMetadata.Release();
+    }
+
+    void Chunk::Update(Chunk* self)
+    {
+        std::lock_guard<fmutex> lock(_lock);
+
+        if (!InMemory())
+        {
+            return;
+        }
+
+        Meshing::VoxelMeshFactory::GenerateMesh(self);
+        Dirty(false);
     }
 
     void Chunk::SetBlockInternal(Block block, int32_t x, int32_t y, int32_t z)

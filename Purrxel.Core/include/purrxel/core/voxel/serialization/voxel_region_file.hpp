@@ -29,7 +29,7 @@ namespace Purrxel::Core::Voxel::Serialization
         void Close(bool write);
 
         void WriteSegment(ChunkSegment* segment);
-        bool ReadSegment(ChunkSegment* segment);
+        bool ReadSegment(World* world, ChunkSegment* segment);
         bool Exists(Point2 position) const;
 
     private:

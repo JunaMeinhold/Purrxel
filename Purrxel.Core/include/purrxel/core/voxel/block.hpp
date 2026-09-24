@@ -9,9 +9,11 @@ namespace Purrxel::Core::Voxel
         uint16_t Type = 0;
 
         constexpr Block() = default;
-        constexpr explicit Block(uint16_t type) : Type(type) {}
+        constexpr Block(uint16_t type) : Type(type) {}
 
         constexpr bool IsAir() const noexcept { return Type == 0; }
+
+        constexpr operator uint16_t() const noexcept { return Type; }
 
         friend constexpr bool operator==(const Block& a, const Block& b) noexcept { return a.Type == b.Type; }
         friend constexpr bool operator!=(const Block& a, const Block& b) noexcept { return !(a == b); }

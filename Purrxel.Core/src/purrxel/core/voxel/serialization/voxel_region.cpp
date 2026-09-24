@@ -56,7 +56,7 @@ namespace Purrxel::Core::Voxel::Serialization
         }
     }
 
-    bool VoxelRegion::ReadSegment(Stream* baseStream, Stream* compressedStream, ChunkSegment* segment, Point2 point)
+    bool VoxelRegion::ReadSegment(Stream* baseStream, Stream* compressedStream, World* world, ChunkSegment* segment, Point2 point)
     {
         int32_t index = (point.Y << 5) + point.X;
         const auto& entry = seekTable[index];
@@ -64,7 +64,7 @@ namespace Purrxel::Core::Voxel::Serialization
         if (entry.Position == -1) return false;
 
         baseStream->Position(segmentsStart + entry.Position);
-        segment->LoadFromStream(compressedStream);
+        segment->LoadFromStream(compressedStream, world);
 
         return true;
     }
