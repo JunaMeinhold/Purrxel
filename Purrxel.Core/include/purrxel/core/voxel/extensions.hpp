@@ -20,4 +20,9 @@ namespace Purrxel::Core::Voxel
     {
         return (z << Chunk::CHUNK_SHIFT_Z) + (x << Chunk::CHUNK_SHIFT_Y) + y;
     }
+
+    inline Point2 MapToRegions(const Point2& chunkPos)
+    {
+        return Point2(chunkPos.X >> 5, chunkPos.Y >> 5);
+    }
 }

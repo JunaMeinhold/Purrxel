@@ -8,10 +8,20 @@
 #include "purrxel/core/voxel/chunk_array.hpp"
 #include "purrxel/pch/std.hpp"
 
+namespace Purrxel::Core::Threading
+{
+    template <typename T>
+    class BlockingList;
+}
+
 namespace Purrxel::Core::Voxel
 {
     struct ChunkSegment;
+    struct RenderRegion;
     class WorldLoader;
+
+    template <typename TKey, typename TValue>
+    class BlockingDictionary;
 
     namespace WorldGen
     {
@@ -56,11 +66,23 @@ namespace Purrxel::Core::Voxel
 
         ChunkSegment GetSegment(Point2 pos);
 
+        BlockingDictionary<Point2, ChunkSegment>& LoadedChunkSegments();
+
+        Threading::BlockingList<RenderRegion*>& LoadedRenderRegions();
+
+        void SetBlock(Point3 point, Block block);
+
         Block GetBlock(Point3 point);
 
         static bool InWorldLimits(Point3 pos);
 
+        void UpdateChunk(Point3 pos, bool save);
+
         void LoadFromDisk(Vector3 pos);
+
+        void Awake();
+
+        void Destroy();
 
     private:
         std::string path;

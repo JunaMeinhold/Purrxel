@@ -4,6 +4,8 @@
 #include "purrxel/core/voxel/chunk_segment.hpp"
 #include "purrxel/core/voxel/dimension_manager.hpp"
 #include "purrxel/core/voxel/extensions.hpp"
+#include "purrxel/core/voxel/world_gen/ichunk_generator.hpp"
+#include "purrxel/core/voxel/world_loader.hpp"
 
 
 namespace Purrxel::Core::Voxel
@@ -113,6 +115,50 @@ namespace Purrxel::Core::Voxel
         return ChunkSegment::CreateFrom(this, pos);
     }
 
+    BlockingDictionary<Point2, ChunkSegment>& World::LoadedChunkSegments()
+    {
+        return WorldLoader->LoadedChunkSegments();
+    }
+
+    Threading::BlockingList<RenderRegion*>& World::LoadedRenderRegions()
+    {
+        return WorldLoader->LoadedRenderRegions();
+    }
+
+    void World::SetBlock(Point3 point, Block block)
+    {
+        int32_t xglobal = point.X >> 4;
+        int32_t yglobal = point.Y >> 4;
+        int32_t zglobal = point.Z >> 4;
+
+        int32_t xlocal = point.X & 15;
+        int32_t ylocal = point.Y & 15;
+        int32_t zlocal = point.Z & 15;
+
+        if (xglobal < CHUNK_AMOUNT_X_MIN || xglobal >= CHUNK_AMOUNT_X || yglobal < CHUNK_AMOUNT_Y_MIN || yglobal >= CHUNK_AMOUNT_Y || zglobal < CHUNK_AMOUNT_Z_MIN || zglobal >= CHUNK_AMOUNT_Z)
+        {
+            return;
+        }
+
+        Chunk* c = Chunks->Get(Point3(xglobal, yglobal, zglobal));
+
+        if (c == nullptr)
+        {
+            return;
+        }
+
+        c->SetBlockInternal(block, xlocal, ylocal, zlocal);
+
+        UpdateChunk(Point3(xglobal, yglobal, zglobal), true);
+
+        if (xlocal == 15) UpdateChunk(Point3(xglobal + 1, yglobal, zglobal), false);
+        if (ylocal == 15) UpdateChunk(Point3(xglobal, yglobal + 1, zglobal), false);
+        if (zlocal == 15) UpdateChunk(Point3(xglobal, yglobal, zglobal + 1), false);
+        if (xlocal == 0) UpdateChunk(Point3(xglobal - 1, yglobal, zglobal), false);
+        if (ylocal == 0) UpdateChunk(Point3(xglobal, yglobal - 1, zglobal), false);
+        if (zlocal == 0) UpdateChunk(Point3(xglobal, yglobal, zglobal - 1), false);
+    }
+
     Block World::GetBlock(Point3 point)
     {
         int32_t xglobal = point.X >> 4;
@@ -157,5 +203,34 @@ namespace Purrxel::Core::Voxel
             Chunk* chunk = ChunkAllocator::New(dimId, position);
             Set(chunk, position);
         }
+    }
+
+    void World::UpdateChunk(Point3 pos, bool save)
+    {
+        if (pos.X < CHUNK_AMOUNT_X_MIN || pos.X >= CHUNK_AMOUNT_X ||
+            pos.Y < CHUNK_AMOUNT_Y_MIN || pos.Y >= CHUNK_AMOUNT_Y ||
+            pos.Z < CHUNK_AMOUNT_Z_MIN || pos.Z >= CHUNK_AMOUNT_Z)
+        {
+            return;
+        }
+
+        WorldLoader->Dispatch(Chunks->Get(pos), save);
+    }
+
+    void World::Awake()
+    {
+        WorldLoader = new Voxel::WorldLoader(this);
+        Generator->Dispose();
+    }
+
+    void World::Destroy()
+    {
+        WorldLoader->Dispose();
+        delete WorldLoader;
+        WorldLoader = nullptr;
+        Chunks->Clear();
+        delete Chunks;
+        Chunks = nullptr;
+        DimensionManager::RemoveWorld(this);
     }
 }
