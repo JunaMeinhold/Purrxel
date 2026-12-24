@@ -45,19 +45,39 @@
         internal void ResetState()
         {
             rendering = false;
+            transferring = false;
         }
 
         #region Synchronization
 
-        private static void Barrier()
+        private const ulong TransferStage = (ulong)VkPipelineStageFlagBits2.Stage2AllTransferBit;
+        private const ulong TransferAccess = (ulong)VkAccessFlagBits2.Access2TransferReadBit | (ulong)VkAccessFlagBits2.Access2TransferWriteBit;
+        private const ulong ShaderStages = (ulong)VkPipelineStageFlagBits2.Stage2VertexShaderBit | (ulong)VkPipelineStageFlagBits2.Stage2TessellationControlShaderBit | (ulong)VkPipelineStageFlagBits2.Stage2TessellationEvaluationShaderBit | (ulong)VkPipelineStageFlagBits2.Stage2GeometryShaderBit | (ulong)VkPipelineStageFlagBits2.Stage2FragmentShaderBit | (ulong)VkPipelineStageFlagBits2.Stage2ComputeShaderBit;
+        private const ulong InputStages = (ulong)VkPipelineStageFlagBits2.Stage2DrawIndirectBit | (ulong)VkPipelineStageFlagBits2.Stage2VertexInputBit;
+        private const ulong InputAccess = (ulong)VkAccessFlagBits2.Access2IndirectCommandReadBit | (ulong)VkAccessFlagBits2.Access2VertexAttributeReadBit | (ulong)VkAccessFlagBits2.Access2IndexReadBit;
+        private const ulong ShaderReadAccess = (ulong)VkAccessFlagBits2.Access2UniformReadBit | (ulong)VkAccessFlagBits2.Access2ShaderReadBit;
+        private const ulong AttachmentStages = (ulong)VkPipelineStageFlagBits2.Stage2EarlyFragmentTestsBit | (ulong)VkPipelineStageFlagBits2.Stage2LateFragmentTestsBit | (ulong)VkPipelineStageFlagBits2.Stage2ColorAttachmentOutputBit;
+        private const ulong AttachmentWrite = (ulong)VkAccessFlagBits2.Access2ColorAttachmentWriteBit | (ulong)VkAccessFlagBits2.Access2DepthStencilAttachmentWriteBit;
+        private const ulong AttachmentAccess = AttachmentWrite | (ulong)VkAccessFlagBits2.Access2ColorAttachmentReadBit | (ulong)VkAccessFlagBits2.Access2DepthStencilAttachmentReadBit;
+        private const ulong StorageWrite = (ulong)VkAccessFlagBits2.Access2ShaderWriteBit;
+
+        /// <summary>Resources written since the open transfer batch's last barrier.</summary>
+        private readonly ulong[] transferWrites = new ulong[64];
+        private int transferWriteCount;
+        private bool transferring;
+
+        private readonly VkImageMemoryBarrier2[] imageBarriers = new VkImageMemoryBarrier2[32];
+        private int imageBarrierCount;
+
+        private static void Barrier(ulong srcStages, ulong srcAccess, ulong dstStages, ulong dstAccess)
         {
             VkMemoryBarrier2 memory = new()
             {
                 SType = VkStructureType.MemoryBarrier2,
-                SrcStageMask = (ulong)VkPipelineStageFlagBits2.Stage2AllCommandsBit,
-                SrcAccessMask = (ulong)VkAccessFlagBits2.Access2MemoryWriteBit,
-                DstStageMask = (ulong)VkPipelineStageFlagBits2.Stage2AllCommandsBit,
-                DstAccessMask = (ulong)VkAccessFlagBits2.Access2MemoryReadBit | (ulong)VkAccessFlagBits2.Access2MemoryWriteBit,
+                SrcStageMask = srcStages,
+                SrcAccessMask = srcAccess,
+                DstStageMask = dstStages,
+                DstAccessMask = dstAccess,
             };
             VkDependencyInfo dependency = new()
             {
@@ -68,15 +88,129 @@
             Api.CmdPipelineBarrier2(Cmd, &dependency);
         }
 
-        internal static void TransitionImage(VkImage image, VkImageSubresourceRange range, VkImageLayout oldLayout, VkImageLayout newLayout)
+        /// <summary>Declares a use of an image and queues the barrier it needs, if any.</summary>
+        internal void Use(GpuImage image, ulong stages, ulong access, bool writes)
+        {
+            ulong source = (stages & ~image.VisibleStages) != 0 ? image.WriteStages : 0;
+            if (writes) source |= image.WriteStages | image.ReadStages;
+            if (source != 0) QueueBarrier(image, source, image.WriteAccess, stages, access);
+
+            if (writes)
+            {
+                image.WriteStages = stages;
+                image.WriteAccess = access & (AttachmentWrite | StorageWrite);
+                image.ReadStages = 0;
+                image.VisibleStages = 0;
+            }
+            else
+            {
+                image.ReadStages |= stages;
+                image.VisibleStages |= stages;
+            }
+        }
+
+        private void QueueBarrier(GpuImage image, ulong srcStages, ulong srcAccess, ulong dstStages, ulong dstAccess)
+        {
+            if (imageBarrierCount == imageBarriers.Length)
+            {
+                EndRendering();
+                FlushBarriers();
+            }
+
+            imageBarriers[imageBarrierCount++] = new()
+            {
+                SType = VkStructureType.ImageMemoryBarrier2,
+                SrcStageMask = srcStages,
+                SrcAccessMask = srcAccess,
+                DstStageMask = dstStages,
+                DstAccessMask = dstAccess,
+                OldLayout = VkImageLayout.General,
+                NewLayout = VkImageLayout.General,
+                SrcQueueFamilyIndex = Hexa.NET.Vulkan.Vulkan.VK_QUEUE_FAMILY_IGNORED,
+                DstQueueFamilyIndex = Hexa.NET.Vulkan.Vulkan.VK_QUEUE_FAMILY_IGNORED,
+                Image = image.Handle,
+                SubresourceRange = image.Range(),
+            };
+        }
+
+        /// <summary>Records the queued barriers. Must be called outside a rendering pass.</summary>
+        private void FlushBarriers()
+        {
+            if (imageBarrierCount == 0) return;
+
+            fixed (VkImageMemoryBarrier2* barriers = imageBarriers)
+            {
+                VkDependencyInfo dependency = new()
+                {
+                    SType = VkStructureType.DependencyInfo,
+                    ImageMemoryBarrierCount = (uint)imageBarrierCount,
+                    PImageMemoryBarriers = barriers,
+                };
+                Api.CmdPipelineBarrier2(Cmd, &dependency);
+            }
+            imageBarrierCount = 0;
+        }
+
+        internal bool IsAttachment(GpuImage image)
+        {
+            for (int i = 0; i < targetCount; i++)
+            {
+                if (targets[i]!.Image == image) return true;
+            }
+            return depthTarget?.Image == image;
+        }
+
+        /// <summary>Call before a transfer that writes the image.</summary>
+        internal void BeginTransfer(GpuImage image)
+        {
+            EndRendering();
+            Use(image, TransferStage, TransferAccess, true);
+            FlushBarriers();
+            BeginTransfer((ulong)image.Handle.Handle);
+
+            // EndTransfer makes transfer writes visible to every consumer.
+            image.WriteStages = image.WriteAccess = image.ReadStages = image.VisibleStages = 0;
+        }
+
+        /// <summary>
+        /// Call before a copy, clear or blit that writes <paramref name="target"/>. Consecutive transfers share one pair of barriers and may overlap.
+        /// </summary>
+        internal void BeginTransfer(ulong target)
+        {
+            EndRendering();
+
+            if (!transferring)
+            {
+                Barrier(InputStages | ShaderStages | TransferStage, TransferAccess, TransferStage, TransferAccess);
+                transferring = true;
+                transferWriteCount = 0;
+            }
+            else if (transferWriteCount == transferWrites.Length || Array.IndexOf(transferWrites, target, 0, transferWriteCount) >= 0)
+            {
+                Barrier(TransferStage, TransferAccess, TransferStage, TransferAccess);
+                transferWriteCount = 0;
+            }
+
+            transferWrites[transferWriteCount++] = target;
+        }
+
+        /// <summary>Makes the open transfer batch visible to whatever comes next.</summary>
+        internal void EndTransfer()
+        {
+            if (!transferring) return;
+            Barrier(TransferStage, TransferAccess, InputStages | ShaderStages | AttachmentStages, InputAccess | ShaderReadAccess | StorageWrite | AttachmentAccess);
+            transferring = false;
+        }
+
+        internal static void TransitionImage(VkImage image, VkImageSubresourceRange range, VkImageLayout oldLayout, VkImageLayout newLayout, ulong srcStages, ulong srcAccess, ulong dstStages, ulong dstAccess)
         {
             VkImageMemoryBarrier2 barrier = new()
             {
                 SType = VkStructureType.ImageMemoryBarrier2,
-                SrcStageMask = (ulong)VkPipelineStageFlagBits2.Stage2AllCommandsBit,
-                SrcAccessMask = (ulong)VkAccessFlagBits2.Access2MemoryWriteBit,
-                DstStageMask = (ulong)VkPipelineStageFlagBits2.Stage2AllCommandsBit,
-                DstAccessMask = (ulong)VkAccessFlagBits2.Access2MemoryReadBit | (ulong)VkAccessFlagBits2.Access2MemoryWriteBit,
+                SrcStageMask = srcStages,
+                SrcAccessMask = srcAccess,
+                DstStageMask = dstStages,
+                DstAccessMask = dstAccess,
                 OldLayout = oldLayout,
                 NewLayout = newLayout,
                 SrcQueueFamilyIndex = Hexa.NET.Vulkan.Vulkan.VK_QUEUE_FAMILY_IGNORED,
@@ -96,8 +230,8 @@
         /// <summary>Moves a new image to the general layout and zeroes it, as D3D does.</summary>
         internal void InitializeImage(GpuImage image)
         {
-            EndRendering();
-            TransitionImage(image.Handle, image.Range(), VkImageLayout.Undefined, VkImageLayout.General);
+            BeginTransfer(image);
+            TransitionImage(image.Handle, image.Range(), VkImageLayout.Undefined, VkImageLayout.General, TransferStage, 0, TransferStage, TransferAccess);
             var range = image.Range();
             if (image.IsDepth)
             {
@@ -109,7 +243,6 @@
                 VkClearColorValue value = default;
                 Api.CmdClearColorImage(Cmd, image.Handle, VkImageLayout.General, &value, 1, &range);
             }
-            Barrier();
         }
 
         #endregion Synchronization
@@ -126,11 +259,9 @@
 
         private void CopyToBuffer(UploadRing.Slice slice, GpuBuffer target, ulong offset, ulong size)
         {
-            EndRendering();
-            Barrier();
+            BeginTransfer((ulong)target.Handle.Handle);
             VkBufferCopy region = new() { SrcOffset = slice.Offset.ToDeviceSize(), DstOffset = offset.ToDeviceSize(), Size = size.ToDeviceSize() };
             Api.CmdCopyBuffer(Cmd, slice.Buffer, target.Handle, 1, &region);
-            Barrier();
         }
 
         internal void UploadImage(GpuImage target, int mip, int layer, void* data, ulong size)
@@ -142,8 +273,7 @@
 
         private void CopyToImage(UploadRing.Slice slice, GpuImage target, int mip, int layer, Box? region = null)
         {
-            EndRendering();
-            Barrier();
+            BeginTransfer(target);
             VkBufferImageCopy copy = new()
             {
                 BufferOffset = slice.Offset.ToDeviceSize(),
@@ -167,7 +297,6 @@
                 copy.ImageExtent = new() { Width = box.Right - box.Left, Height = box.Bottom - box.Top, Depth = box.Back - box.Front };
             }
             Api.CmdCopyBufferToImage(Cmd, slice.Buffer, target.Handle, VkImageLayout.General, 1, &copy);
-            Barrier();
         }
 
         /// <summary>Returns memory to write the new contents into; they are copied to the resource by <see cref="Unmap"/>.</summary>
@@ -282,24 +411,20 @@
         public void ClearRenderTargetView(IRenderTargetView renderTargetView, Vector4 value)
         {
             var view = renderTargetView.RTV;
-            EndRendering();
-            Barrier();
+            BeginTransfer(view.Image!);
             VkClearColorValue color = default;
             *(Vector4*)&color = value;
             var range = view.Image!.Range(view.BaseLayer, view.LayerCount);
             Api.CmdClearColorImage(Cmd, view.Image.Handle, VkImageLayout.General, &color, 1, &range);
-            Barrier();
         }
 
         public void ClearDepthStencilView(IDepthStencilView depthStencilView, ClearFlag flags, float depth, byte stencil)
         {
             var view = depthStencilView.DSV;
-            EndRendering();
-            Barrier();
+            BeginTransfer(view.Image!);
             VkClearDepthStencilValue value = new() { Depth = depth, Stencil = stencil };
             var range = view.Image!.Range();
             Api.CmdClearDepthStencilImage(Cmd, view.Image.Handle, VkImageLayout.General, &value, 1, &range);
-            Barrier();
         }
 
         public void SetRenderTarget(IRenderTargetView? rtv, IDepthStencilView? dsv = null)
@@ -325,7 +450,13 @@
         {
             if (rendering) return;
 
-            Barrier();
+            EndTransfer();
+            for (int i = 0; i < targetCount; i++)
+            {
+                Use(targets[i]!.Image!, AttachmentStages, AttachmentAccess, true);
+            }
+            if (depthTarget is not null) Use(depthTarget.Image!, AttachmentStages, AttachmentAccess, true);
+            FlushBarriers();
 
             uint width = uint.MaxValue, height = uint.MaxValue, layers = uint.MaxValue;
             var attachments = stackalloc VkRenderingAttachmentInfo[MaxTargets];
@@ -458,6 +589,11 @@
             if (state is null || !state.IsValid || (targetCount == 0 && depthTarget is null)) return false;
             if (viewport.Width <= 0 || viewport.Height <= 0) return false;
 
+            state.Bindings.Declare(this, state.Layout, true);
+            // A barrier cannot be recorded inside a pass.
+            if (imageBarrierCount != 0) EndRendering();
+            EndTransfer();
+            FlushBarriers();
             BeginRendering();
 
             GraphicsPipelineState.TargetFormats formats = default;
@@ -528,7 +664,6 @@
         {
             if (!PrepareDispatch()) return;
             Api.CmdDispatch(Cmd, threadGroupCountX, threadGroupCountY, threadGroupCountZ);
-            Barrier();
         }
 
         private static VkBuffer Handle(IBuffer buffer, out ulong offset)
@@ -571,7 +706,9 @@
             var state = ComputeState;
             if (state is null || !state.IsValid) return false;
             EndRendering();
-            Barrier();
+            EndTransfer();
+            state.Bindings.Declare(this, state.Layout, false);
+            FlushBarriers();
             Api.CmdBindPipeline(Cmd, VkPipelineBindPoint.Compute, state.Handle);
             state.Bindings.Push(Cmd, VkPipelineBindPoint.Compute, state.Layout);
             return true;
@@ -582,13 +719,16 @@
             if (!PrepareDispatch()) return;
             var buffer = Handle(dispatchArgs, out var start);
             Api.CmdDispatchIndirect(Cmd, buffer, (start + offset).ToDeviceSize());
-            Barrier();
         }
 
         /// <summary>Renders something that records its own commands (ImGui) into the current targets.</summary>
         public void RecordInRendering(Action<VkCommandBuffer> record)
         {
             if (targetCount == 0) return;
+            // What it samples is unknown here, so every earlier GPU write is made visible to fragment shaders.
+            EndRendering();
+            EndTransfer();
+            Barrier(AttachmentStages | (ulong)VkPipelineStageFlagBits2.Stage2ComputeShaderBit, AttachmentWrite | StorageWrite, (ulong)VkPipelineStageFlagBits2.Stage2FragmentShaderBit, ShaderReadAccess);
             BeginRendering();
             record(Cmd);
         }

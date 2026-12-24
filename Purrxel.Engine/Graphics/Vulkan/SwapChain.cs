@@ -187,7 +187,12 @@
 
             VkImage target = images[index];
             VkImageSubresourceRange range = new() { AspectMask = VkImageAspectFlags.ColorBit, LevelCount = 1, LayerCount = 1 };
-            GraphicsContext.TransitionImage(target, range, VkImageLayout.Undefined, VkImageLayout.TransferDstOptimal);
+            // The back buffer is only read, after whatever last drew to it.
+            context.BeginTransfer(backBuffer.Image);
+            // The transfer stage chains with the acquire semaphore's wait.
+            ulong transfer = (ulong)VkPipelineStageFlagBits2.Stage2AllTransferBit;
+            ulong write = (ulong)VkAccessFlagBits2.Access2TransferWriteBit;
+            GraphicsContext.TransitionImage(target, range, VkImageLayout.Undefined, VkImageLayout.TransferDstOptimal, transfer, 0, transfer, write);
 
             VkImageBlit blit = new()
             {
@@ -198,7 +203,7 @@
             blit.DstOffsets_1 = new() { X = (int)extent.Width, Y = (int)extent.Height, Z = 1 };
             VulkanDeviceManager.Api.CmdBlitImage(context.NativeContext, backBuffer.Image.Handle, VkImageLayout.General, target, VkImageLayout.TransferDstOptimal, 1, &blit, VkFilter.Linear);
 
-            GraphicsContext.TransitionImage(target, range, VkImageLayout.TransferDstOptimal, VkImageLayout.PresentSrcKhr);
+            GraphicsContext.TransitionImage(target, range, VkImageLayout.TransferDstOptimal, VkImageLayout.PresentSrcKhr, transfer, write, 0, 0);
 
             VkSemaphore finished = renderFinished[index];
             VulkanDeviceManager.Submit(acquire, finished);

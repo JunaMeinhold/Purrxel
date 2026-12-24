@@ -158,6 +158,38 @@
             }
         }
 
+        /// <summary>Tells the context which images the next draw or dispatch touches.</summary>
+        internal void Declare(GraphicsContext context, PipelineBindings target, bool graphics)
+        {
+            for (int i = 0; i < slots.Length; i++)
+            {
+                ref var slot = ref slots[i];
+                bool storage = slot.Binding.Type == VkDescriptorType.StorageImage;
+                if (!storage && slot.Binding.Type != VkDescriptorType.SampledImage) continue;
+
+                var image = Alive(storage ? (slot.Value as IUnorderedAccessView)?.UAV.Image : (slot.Value as IShaderResourceView)?.SRV.Image);
+                // Reading a bound attachment (depth) is a feedback loop, not a dependency between passes.
+                if (image is null || (graphics && context.IsAttachment(image))) continue;
+
+                // Draws within one pass may overlap their storage writes, as UAV writes do in D3D.
+                bool writes = storage && !(graphics && image.ReadStages == 0 && image.WriteStages == Stages(slot.Binding.Stages));
+                ulong access = storage ? (ulong)VkAccessFlagBits2.Access2ShaderReadBit | (ulong)VkAccessFlagBits2.Access2ShaderWriteBit : (ulong)VkAccessFlagBits2.Access2ShaderReadBit;
+                context.Use(image, Stages(slot.Binding.Stages), access, writes);
+            }
+        }
+
+        private static ulong Stages(VkShaderStageFlags stages)
+        {
+            ulong result = 0;
+            if ((stages & VkShaderStageFlags.VertexBit) != 0) result |= (ulong)VkPipelineStageFlagBits2.Stage2VertexShaderBit;
+            if ((stages & VkShaderStageFlags.TessellationControlBit) != 0) result |= (ulong)VkPipelineStageFlagBits2.Stage2TessellationControlShaderBit;
+            if ((stages & VkShaderStageFlags.TessellationEvaluationBit) != 0) result |= (ulong)VkPipelineStageFlagBits2.Stage2TessellationEvaluationShaderBit;
+            if ((stages & VkShaderStageFlags.GeometryBit) != 0) result |= (ulong)VkPipelineStageFlagBits2.Stage2GeometryShaderBit;
+            if ((stages & VkShaderStageFlags.FragmentBit) != 0) result |= (ulong)VkPipelineStageFlagBits2.Stage2FragmentShaderBit;
+            if ((stages & VkShaderStageFlags.ComputeBit) != 0) result |= (ulong)VkPipelineStageFlagBits2.Stage2ComputeShaderBit;
+            return result;
+        }
+
         internal void Push(VkCommandBuffer commandBuffer, VkPipelineBindPoint bindPoint, PipelineBindings target)
         {
             int count = slots.Length;

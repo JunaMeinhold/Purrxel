@@ -234,6 +234,7 @@
         {
             var frame = frames[frameIndex];
             GraphicsContext.EndRendering();
+            GraphicsContext.EndTransfer();
             Api.EndCommandBuffer(frame.CommandBuffer).Check();
 
             VkFence fence = frame.Fence;

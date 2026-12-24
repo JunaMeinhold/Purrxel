@@ -40,6 +40,12 @@
             }
         }
 
+        // Outstanding GPU use since the last transfer, for targeted barriers.
+        internal ulong WriteStages;
+        internal ulong WriteAccess;
+        internal ulong ReadStages;
+        internal ulong VisibleStages;
+
         public GpuImage(VkImageType type, Format format, int width, int height, int depth, int arraySize, int mipLevels, VkImageUsageFlags usage, bool cube = false)
         {
             Type = type;
