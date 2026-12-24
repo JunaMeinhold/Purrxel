@@ -41,6 +41,8 @@
 		<PackageReference Include="Hexa.NET.D3DCompiler" Version="1.0.6" />
 		<PackageReference Include="Hexa.NET.DirectXTex" Version="2.0.4" />
 		<PackageReference Include="Hexa.NET.DXGI" Version="1.0.6" />
+		<PackageReference Include="Hexa.NET.Vulkan" Version="1.2.0" />
+		<PackageReference Include="Hexa.NET.Vulkan.KHR" Version="1.2.0" />
 		<PackageReference Include="Hexa.NET.X3DAudio" Version="1.0.6" />
 		<PackageReference Include="Hexa.NET.XAudio2" Version="1.0.6" />
 		<PackageReference Include="K4os.Compression.LZ4" Version="1.3.8" />
