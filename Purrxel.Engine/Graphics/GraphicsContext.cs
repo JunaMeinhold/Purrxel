@@ -218,8 +218,8 @@
         {
             if (buffer is IDeviceBuffer device)
             {
-                ulong start = box != null ? box->Left : 0;
-                ulong length = box != null ? box->Right - box->Left : device.Buffer.Size;
+                ulong start = box is not null ? box->Left : 0;
+                ulong length = box is not null ? box->Right - box->Left : device.Buffer.Size;
                 UploadBuffer(device.Buffer, start, srcData, length);
                 return;
             }
@@ -233,7 +233,7 @@
             };
             int mip = (int)dstSubresource % image.MipLevels;
             int layer = (int)dstSubresource / image.MipLevels;
-            Box region = box != null ? *box : new(0, 0, 0, (uint)Math.Max(image.Width >> mip, 1), (uint)Math.Max(image.Height >> mip, 1), (uint)Math.Max(image.Depth >> mip, 1));
+            Box region = box is not null ? *box : new(0, 0, 0, (uint)Math.Max(image.Width >> mip, 1), (uint)Math.Max(image.Height >> mip, 1), (uint)Math.Max(image.Depth >> mip, 1));
 
             int rowSize = (int)(region.Right - region.Left) * BytesPerPixel((Format)image.Format);
             int rows = (int)(region.Bottom - region.Top);
@@ -305,7 +305,7 @@
         public void SetRenderTarget(IRenderTargetView? rtv, IDepthStencilView? dsv = null)
         {
             EndRendering();
-            targetCount = rtv == null ? 0 : 1;
+            targetCount = rtv is null ? 0 : 1;
             targets[0] = rtv?.RTV;
             depthTarget = dsv?.DSV;
         }
@@ -339,7 +339,7 @@
             }
 
             VkRenderingAttachmentInfo depth = default;
-            if (depthTarget != null)
+            if (depthTarget is not null)
             {
                 depth = Attachment(depthTarget);
                 width = Math.Min(width, (uint)depthTarget.Width);
@@ -355,7 +355,7 @@
                 LayerCount = layers,
                 ColorAttachmentCount = (uint)targetCount,
                 PColorAttachments = attachments,
-                PDepthAttachment = depthTarget != null ? &depth : null,
+                PDepthAttachment = depthTarget is not null ? &depth : null,
             };
             Api.CmdBeginRendering(Cmd, &info);
             rendering = true;
@@ -455,7 +455,7 @@
         private bool PrepareDraw()
         {
             var state = GraphicsState;
-            if (state == null || !state.IsValid || (targetCount == 0 && depthTarget == null)) return false;
+            if (state is null || !state.IsValid || (targetCount == 0 && depthTarget is null)) return false;
             if (viewport.Width <= 0 || viewport.Height <= 0) return false;
 
             BeginRendering();
@@ -492,7 +492,7 @@
             for (int i = 0; state.HasVertexInput && i < MaxVertexBuffers; i++)
             {
                 var (buffer, stride, offset) = vertexBuffers[i];
-                if (buffer == null) continue;
+                if (buffer is null) continue;
                 var range = buffer.GetRange(0);
                 VkBuffer handle = new((nint)range.Buffer);
                 VkDeviceSize bufferOffset = (range.Offset + offset).ToDeviceSize();
@@ -500,13 +500,13 @@
                 Api.CmdBindVertexBuffers2(cmd, (uint)i, 1, &handle, &bufferOffset, (VkDeviceSize*)null, &bufferStride);
             }
 
-            state.Layout.Push(cmd, VkPipelineBindPoint.Graphics, state.Bindings);
+            state.Bindings.Push(cmd, VkPipelineBindPoint.Graphics, state.Layout);
             return true;
         }
 
         private bool BindIndexBuffer()
         {
-            if (indexBuffer == null) return false;
+            if (indexBuffer is null) return false;
             var range = indexBuffer.GetRange(0);
             Api.CmdBindIndexBuffer(Cmd, new VkBuffer((nint)range.Buffer), (range.Offset + (ulong)indexOffset).ToDeviceSize(), indexFormat == Format.R16Uint ? VkIndexType.Uint16 : VkIndexType.Uint32);
             return true;
@@ -569,11 +569,11 @@
         private bool PrepareDispatch()
         {
             var state = ComputeState;
-            if (state == null || !state.IsValid) return false;
+            if (state is null || !state.IsValid) return false;
             EndRendering();
             Barrier();
-            Api.CmdBindPipeline(Cmd, VkPipelineBindPoint.Compute, state.Pipeline.Handle);
-            state.Pipeline.Layout.Push(Cmd, VkPipelineBindPoint.Compute, state.Bindings);
+            Api.CmdBindPipeline(Cmd, VkPipelineBindPoint.Compute, state.Handle);
+            state.Bindings.Push(Cmd, VkPipelineBindPoint.Compute, state.Layout);
             return true;
         }
 

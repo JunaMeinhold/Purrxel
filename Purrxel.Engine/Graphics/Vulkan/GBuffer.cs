@@ -61,7 +61,7 @@
 
         public void Resize(int width, int height, params Format[] formats)
         {
-            if (formats != null && formats.Length != 0)
+            if (formats is not null && formats.Length != 0)
                 this.formats = formats;
 
             foreach (var image in images) image.Dispose();

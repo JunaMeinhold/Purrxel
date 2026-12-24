@@ -124,23 +124,23 @@
             int arraySize = image.ArraySize;
             if (arraySize == 1)
             {
-                if (uav != null) uavSlices = [uav];
-                if (srv != null) srvSlices = [srv];
-                if (rtv != null) rtvSlices = [rtv];
+                if (uav is not null) uavSlices = [uav];
+                if (srv is not null) srvSlices = [srv];
+                if (rtv is not null) rtvSlices = [rtv];
                 return;
             }
 
-            if (uav != null)
+            if (uav is not null)
             {
                 uavSlices = new UnorderedAccessView[arraySize];
                 for (int i = 0; i < arraySize; i++) uavSlices[i] = new(image, i, 1);
             }
-            if (srv != null)
+            if (srv is not null)
             {
                 srvSlices = new ShaderResourceView[arraySize];
                 for (int i = 0; i < arraySize; i++) srvSlices[i] = new(image, i, 1);
             }
-            if (rtv != null)
+            if (rtv is not null)
             {
                 rtvSlices = new RenderTargetView[arraySize];
                 for (int i = 0; i < arraySize; i++) rtvSlices[i] = new(image, i, 1);

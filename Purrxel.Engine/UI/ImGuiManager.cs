@@ -107,10 +107,12 @@
 
         public static void UnregisterTexture(nint id)
         {
-            VulkanDeviceManager.Defer(() =>
-            {
-                if (backendAlive) Backend.ImGuiImplVulkan.RemoveTexture(new(id));
-            });
+            VulkanDeviceManager.Defer(new(DeletionKind.ImGuiTexture, (ulong)id));
+        }
+
+        internal static void RemoveTexture(nint id)
+        {
+            if (backendAlive) Backend.ImGuiImplVulkan.RemoveTexture(new(id));
         }
 
         private static unsafe bool MessageHook(SDLEvent @event)

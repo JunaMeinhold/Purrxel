@@ -14,6 +14,7 @@
     using Purrxel.Graphics.Graph;
     using Purrxel.Graphics.Passes;
     using System.Numerics;
+    using Hexa.NET.Utilities.Text;
     using System.Runtime.CompilerServices;
 
     public class SceneRenderer : ISceneRenderer
@@ -113,7 +114,15 @@
             perlinNoiseWidget.Draw(context);
             profilerWidget.Draw();
 
-            ImGui.Text($"{1 / Time.Delta} FPS / {Time.Delta * 1000}ms");
+            byte* fpsBuffer = stackalloc byte[64];
+            StrBuilder fps = new(fpsBuffer, 64);
+            fps.Reset();
+            fps.Append(1 / Time.Delta, 2);
+            fps.Append(" FPS / "u8);
+            fps.Append(Time.Delta * 1000, 2);
+            fps.Append("ms"u8);
+            fps.End();
+            ImGui.Text(fps);
             ImGui.InputFloat("TimeScale", ref Time.TimeScale);
             float gt = Time.GameTime;
             if (ImGui.InputFloat("GameTime", ref gt))

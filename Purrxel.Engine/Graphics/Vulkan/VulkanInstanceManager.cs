@@ -2,6 +2,8 @@
 {
     using Hexa.NET.SDL2;
     using Hexa.NET.Vulkan;
+    using static Hexa.NET.Utilities.Utils;
+    using System.Text;
     using Hexa.NET.Vulkan.EXT;
     using Hexa.NET.Vulkan.KHR;
     using Purrxel.Engine.Core.Windows;
@@ -74,21 +76,22 @@
             const string validation = "VK_LAYER_KHRONOS_validation";
             if (HasLayer(validation))
             {
-                layers.Add(Marshal.StringToHGlobalAnsi(validation));
+                fixed (byte* layer = "VK_LAYER_KHRONOS_validation"u8) layers.Add((nint)layer);
             }
             else
             {
                 Trace.WriteLine("Vulkan validation layer not available.");
             }
-            extensions.Add(Marshal.StringToHGlobalAnsi("VK_EXT_debug_utils"));
+            fixed (byte* debugExtension = "VK_EXT_debug_utils"u8) extensions.Add((nint)debugExtension);
 #endif
 
-            nint name = Marshal.StringToHGlobalAnsi("Purrxel");
+            byte* name;
+            fixed (byte* literal = "Purrxel"u8) name = literal;
             VkApplicationInfo appInfo = new()
             {
                 SType = VkStructureType.ApplicationInfo,
-                PApplicationName = (byte*)name,
-                PEngineName = (byte*)name,
+                PApplicationName = name,
+                PEngineName = name,
                 ApiVersion = Hexa.NET.Vulkan.Vulkan.MakeApiVersion(0, 1, 3, 0),
             };
 
@@ -145,17 +148,28 @@
         internal static void SetDebugName(VkObjectType type, ulong handle, string name)
         {
 #if DEBUG
-            if (debugUtils == null) return;
-            nint utf8 = Marshal.StringToCoTaskMemUTF8(name);
+            if (debugUtils is null) return;
+            int size = Encoding.UTF8.GetByteCount(name) + 1;
+            byte* utf8;
+            if (size > StackAllocLimit)
+            {
+                utf8 = AllocT<byte>(size);
+            }
+            else
+            {
+                byte* stackUtf8 = stackalloc byte[size];
+                utf8 = stackUtf8;
+            }
+            utf8[Encoding.UTF8.GetBytes(name, new Span<byte>(utf8, size))] = 0;
             VkDebugUtilsObjectNameInfoEXT info = new()
             {
                 SType = VkStructureType.DebugUtilsObjectNameInfoExt,
                 ObjectType = type,
                 ObjectHandle = handle,
-                PObjectName = (byte*)utf8,
+                PObjectName = utf8,
             };
             debugUtils.SetDebugUtilsObjectNameEXT(VulkanDeviceManager.Handle, &info);
-            Marshal.FreeCoTaskMem(utf8);
+            if (size > StackAllocLimit) Free(utf8);
 #endif
         }
 

@@ -104,6 +104,8 @@
             blockBuffer.UpdateRange(context, BlockRegistry.GetDescriptionPackeds().ToArray());
         }
 
+        private readonly Comparison<RenderRegion> compareRegions = RenderRegionZComparer.Instance.Compare;
+
         private void ForwardPass(GraphicsContext context, Camera camera)
         {
             if (world == null) return;
@@ -113,7 +115,7 @@
 
             var comparer = RenderRegionZComparer.Instance;
             comparer.CameraPosition = camera.Transform.GlobalPosition;
-            world.LoadedRenderRegions.Sort(comparer);
+            world.LoadedRenderRegions.UnsafeSort(compareRegions);
             for (int j = 0; j < world.LoadedRenderRegions.Count; j++)
             {
                 RenderRegion region = world.LoadedRenderRegions[j];

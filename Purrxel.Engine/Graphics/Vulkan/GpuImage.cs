@@ -36,7 +36,7 @@
             set
             {
                 debugName = value;
-                if (value != null) VulkanInstanceManager.SetDebugName(VkObjectType.Image, (ulong)Handle.Handle, value);
+                if (value is not null) VulkanInstanceManager.SetDebugName(VkObjectType.Image, (ulong)Handle.Handle, value);
             }
         }
 
@@ -111,18 +111,13 @@
             if (Handle.Handle == 0) return;
             var image = Handle;
             var memory = allocation;
-            VkImageView[] oldViews = [.. views.Values];
-            views.Clear();
             Handle = default;
-            VulkanDeviceManager.Defer(() =>
+            foreach (var view in views.Values)
             {
-                foreach (var view in oldViews)
-                {
-                    VulkanDeviceManager.Api.DestroyImageView(VulkanDeviceManager.Handle, view, (VkAllocationCallbacks*)null);
-                }
-                VulkanDeviceManager.Api.DestroyImage(VulkanDeviceManager.Handle, image, (VkAllocationCallbacks*)null);
-                VulkanMemory.Free(memory);
-            });
+                VulkanDeviceManager.Defer(new(DeletionKind.ImageView, (ulong)view.Handle));
+            }
+            views.Clear();
+            VulkanDeviceManager.Defer(new(DeletionKind.Image, (ulong)image.Handle, memory));
         }
     }
 }

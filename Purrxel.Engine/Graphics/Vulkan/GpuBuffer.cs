@@ -37,11 +37,7 @@
             var buffer = Handle;
             var memory = allocation;
             Handle = default;
-            VulkanDeviceManager.Defer(() =>
-            {
-                VulkanDeviceManager.Api.DestroyBuffer(VulkanDeviceManager.Handle, buffer, (VkAllocationCallbacks*)null);
-                VulkanMemory.Free(memory);
-            });
+            VulkanDeviceManager.Defer(new(DeletionKind.Buffer, (ulong)buffer.Handle, memory));
         }
     }
 }

@@ -10,32 +10,6 @@
     using Purrxel.Engine.IO;
     using System.Runtime.InteropServices;
 
-    public enum ShaderStage
-    { Vertex, Hull, Domain, Geometry, Pixel, Compute }
-
-    public record struct ShaderBinding(string Name, uint Binding, VkDescriptorType Type, VkShaderStageFlags Stages, VkImageViewType ViewType, uint BlockSize);
-
-    public record struct ShaderInput(string Semantic, int SemanticIndex, uint Location, Format Format);
-
-    public sealed class CompiledShader
-    {
-        public required byte[] SpirV;
-        public required ShaderStage Stage;
-        public required string EntryPoint;
-        public readonly List<ShaderBinding> Bindings = [];
-        public readonly List<ShaderInput> Inputs = [];
-
-        public VkShaderStageFlags VkStage => Stage switch
-        {
-            ShaderStage.Vertex => VkShaderStageFlags.VertexBit,
-            ShaderStage.Hull => VkShaderStageFlags.TessellationControlBit,
-            ShaderStage.Domain => VkShaderStageFlags.TessellationEvaluationBit,
-            ShaderStage.Geometry => VkShaderStageFlags.GeometryBit,
-            ShaderStage.Pixel => VkShaderStageFlags.FragmentBit,
-            _ => VkShaderStageFlags.ComputeBit,
-        };
-    }
-
     /// <summary>Compiles HLSL to SPIR-V with DXC.</summary>
     public static unsafe class ShaderCompiler
     {
@@ -45,7 +19,7 @@
 
         private static void Initialize()
         {
-            if (compiler.Handle != null) return;
+            if (compiler.Handle is not null) return;
 
             Guid compilerClass = new("73e22d93-e6ce-47f3-b5bf-f0664f39c1b0");
             Guid utilsClass = new("6245d6af-66e0-48fd-80b4-4d271796748c");
@@ -74,9 +48,9 @@
             }
 
             CompiledShader? shader = Compile(path, entryPoint, stage, macros);
-            if (shader == null) return null;
+            if (shader is null) return null;
 
-            InputElementDescription[] inputElements = [.. shader.Inputs.Select(x => new InputElementDescription(x.Semantic, x.SemanticIndex, x.Format, 0, -1, InputClassification.PerVertexData, 0))];
+            InputElementDescription[] inputElements = ToInputElements(shader.Inputs);
             pShader = Shader.CreateFrom(shader.SpirV);
             ShaderCache.CacheShader(path, SourceLanguage.HLSL, hash, macros, inputElements, pShader);
             Free(pShader);
@@ -129,7 +103,20 @@
             }
 
             char** pArgs = stackalloc char*[args.Count];
-            for (int i = 0; i < args.Count; i++) pArgs[i] = (char*)Marshal.StringToHGlobalUni(args[i]);
+            int argsLength = 0;
+            for (int i = 0; i < args.Count; i++)
+            {
+                argsLength += args[i].Length + 1;
+            }
+            char* argsBuffer = AllocT<char>(argsLength);
+            char* arg = argsBuffer;
+            for (int i = 0; i < args.Count; i++)
+            {
+                args[i].CopyTo(new Span<char>(arg, args[i].Length));
+                arg[args[i].Length] = '\0';
+                pArgs[i] = arg;
+                arg += args[i].Length + 1;
+            }
 
             ComPtr<IDxcResult> result = default;
             fixed (byte* pSource = source)
@@ -140,14 +127,14 @@
                 compiler.Compile(&buffer, pArgs, (uint)args.Count, includeHandler, &resultId, &compiled).ThrowIf();
                 result = (IDxcResult*)compiled;
             }
-            for (int i = 0; i < args.Count; i++) Marshal.FreeHGlobal((nint)pArgs[i]);
+            Free(argsBuffer);
 
             HResult status;
             result.GetStatus(&status);
 
             IDxcBlobEncoding* errors;
             result.GetErrorBuffer(&errors);
-            if (errors != null)
+            if (errors is not null)
             {
                 if (errors->GetBufferSize() > 0)
                 {
@@ -236,6 +223,18 @@
             int end = name.Length;
             while (end > 0 && char.IsAsciiDigit(name[end - 1])) end--;
             return (name[..end].ToUpperInvariant(), end == name.Length ? 0 : int.Parse(name[end..]));
+        }
+
+        /// <summary>The vertex layout a shader declares, one element per input.</summary>
+        internal static InputElementDescription[] ToInputElements(List<ShaderInput> inputs)
+        {
+            var elements = new InputElementDescription[inputs.Count];
+            for (int i = 0; i < inputs.Count; i++)
+            {
+                var input = inputs[i];
+                elements[i] = new(input.Semantic, input.SemanticIndex, input.Format, 0, -1, InputClassification.PerVertexData, 0);
+            }
+            return elements;
         }
     }
 }

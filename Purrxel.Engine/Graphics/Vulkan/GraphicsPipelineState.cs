@@ -1,6 +1,8 @@
 ﻿namespace Purrxel.Engine.Graphics.Vulkan
 {
     using Hexa.NET.Vulkan;
+    using static Hexa.NET.Utilities.Utils;
+    using System.Text;
     using System.Numerics;
     using Purrxel.Engine.Debugging;
     using System.Runtime.CompilerServices;
@@ -13,7 +15,21 @@
         private readonly Dictionary<TargetFormats, VkPipeline> pipelines = [];
         private readonly string dbgName;
 
-        internal record struct TargetFormats(VkFormat C0, VkFormat C1, VkFormat C2, VkFormat C3, int Count, VkFormat Depth);
+        internal struct TargetFormats : IEquatable<TargetFormats>
+        {
+            public VkFormat C0;
+            public VkFormat C1;
+            public VkFormat C2;
+            public VkFormat C3;
+            public int Count;
+            public VkFormat Depth;
+
+            public readonly bool Equals(TargetFormats other) => C0 == other.C0 && C1 == other.C1 && C2 == other.C2 && C3 == other.C3 && Count == other.Count && Depth == other.Depth;
+
+            public override readonly bool Equals(object? obj) => obj is TargetFormats other && Equals(other);
+
+            public override readonly int GetHashCode() => HashCode.Combine(C0, C1, C2, C3, Count, Depth);
+        }
 
         public static GraphicsPipelineState Create(GraphicsPipelineDesc desc, GraphicsPipelineStateDesc stateDesc, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
         {
@@ -36,6 +52,7 @@
             state = desc;
             this.dbgName = dbgName;
             pipeline.OnCompile += OnPipelineCompile;
+            BuildBindings();
         }
 
         public GraphicsPipeline Pipeline => pipeline;
@@ -81,12 +98,23 @@
 
         internal override void UnsetState(GraphicsContext context) => context.GraphicsState = null;
 
-        internal PipelineBindings Layout => pipeline.Layout;
+        private PipelineBindings? layout;
+
+        internal PipelineBindings Layout => layout ??= new(pipeline.Shaders);
 
         /// <summary>Whether the pipeline reads vertex buffers. Valid once it has been created.</summary>
         internal bool HasVertexInput { get; private set; }
 
-        private void OnPipelineCompile(IPipeline pipe) => Release();
+        private void OnPipelineCompile(IPipeline pipe)
+        {
+            Release();
+            BuildBindings();
+        }
+
+        private void BuildBindings()
+        {
+            if (pipeline.IsValid) Bindings.Build(Layout);
+        }
 
         internal VkPipeline GetPipeline(TargetFormats formats)
         {
@@ -101,24 +129,51 @@
         private VkPipeline CreatePipeline(TargetFormats formats)
         {
             var api = VulkanDeviceManager.Api;
-            nint entry = 0;
             var stages = stackalloc VkPipelineShaderStageCreateInfo[5];
             var modules = stackalloc VkShaderModule[5];
+            int namesSize = 0;
+            for (int i = 0; i < pipeline.Shaders.Count; i++)
+            {
+                namesSize += Encoding.UTF8.GetByteCount(pipeline.Shaders[i].EntryPoint) + 1;
+            }
+            byte* names;
+            if (namesSize > StackAllocLimit)
+            {
+                names = AllocT<byte>(namesSize);
+            }
+            else
+            {
+                byte* stackNames = stackalloc byte[namesSize];
+                names = stackNames;
+            }
+            int nameOffset = 0;
             for (int i = 0; i < pipeline.Shaders.Count; i++)
             {
                 modules[i] = ShaderModules.Create(pipeline.Shaders[i]);
+                byte* name = names + nameOffset;
+                int length = Encoding.UTF8.GetBytes(pipeline.Shaders[i].EntryPoint, new Span<byte>(name, namesSize - nameOffset));
+                name[length] = 0;
+                nameOffset += length + 1;
                 stages[i] = new()
                 {
                     SType = VkStructureType.PipelineShaderStageCreateInfo,
                     Stage = (VkShaderStageFlags)pipeline.Shaders[i].VkStage,
                     Module = modules[i],
-                    PName = (byte*)Marshal.StringToHGlobalAnsi(pipeline.Shaders[i].EntryPoint),
+                    PName = name,
                 };
             }
 
             // Vertex layout: match the description to the shader inputs by semantic, or derive it from the shader.
-            var inputs = pipeline.Shaders.FirstOrDefault(s => s.Stage == ShaderStage.Vertex)?.Inputs ?? [];
-            var elements = state.InputElements ?? [.. inputs.Select(x => new InputElementDescription(x.Semantic, x.SemanticIndex, x.Format, 0, -1, InputClassification.PerVertexData, 0))];
+            List<ShaderInput> inputs = [];
+            for (int i = 0; i < pipeline.Shaders.Count; i++)
+            {
+                if (pipeline.Shaders[i].Stage == ShaderStage.Vertex)
+                {
+                    inputs = pipeline.Shaders[i].Inputs;
+                    break;
+                }
+            }
+            var elements = state.InputElements ?? ShaderCompiler.ToInputElements(inputs);
 
             var attributes = stackalloc VkVertexInputAttributeDescription[elements.Length + 1];
             var bindings = stackalloc VkVertexInputBindingDescription[8];
@@ -275,16 +330,17 @@
                 PDepthStencilState = &depth,
                 PColorBlendState = &blend,
                 PDynamicState = &dynamic,
-                Layout = pipeline.Layout.Layout,
+                Layout = Layout.Layout,
             };
             VkPipeline result;
             api.CreateGraphicsPipelines(VulkanDeviceManager.Handle, default, 1, &info, (VkAllocationCallbacks*)null, &result).Check();
 
             for (int i = 0; i < pipeline.Shaders.Count; i++)
             {
-                Marshal.FreeHGlobal((nint)stages[i].PName);
                 api.DestroyShaderModule(VulkanDeviceManager.Handle, modules[i], (VkAllocationCallbacks*)null);
             }
+
+            if (namesSize > StackAllocLimit) Free(names);
 
             return result;
         }
@@ -331,20 +387,19 @@
 
         private void Release()
         {
-            VkPipeline[] old = [.. pipelines.Values];
-            pipelines.Clear();
-            VulkanDeviceManager.Defer(() =>
+            foreach (var handle in pipelines.Values)
             {
-                foreach (var handle in old)
-                {
-                    VulkanDeviceManager.Api.DestroyPipeline(VulkanDeviceManager.Handle, handle, (VkAllocationCallbacks*)null);
-                }
-            });
+                VulkanDeviceManager.Defer(new(DeletionKind.Pipeline, (ulong)handle.Handle));
+            }
+            pipelines.Clear();
+            layout?.Dispose();
+            layout = null;
         }
 
         protected override void DisposeCore()
         {
             pipeline.OnCompile -= OnPipelineCompile;
+            Bindings.Dispose();
             Release();
             pipeline.Dispose();
         }

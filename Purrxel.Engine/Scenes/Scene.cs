@@ -124,15 +124,17 @@
         {
             if (IsSimulating)
             {
-                foreach (var system in systems[SystemFlags.PhysicsUpdate])
+                var physicsUpdate = systems[SystemFlags.PhysicsUpdate];
+                for (int i = 0; i < physicsUpdate.Count; i++)
                 {
-                    system.FixedUpdate();
+                    physicsUpdate[i].FixedUpdate();
                 }
             }
 
-            foreach (var system in systems[SystemFlags.FixedUpdate])
+            var fixedUpdate = systems[SystemFlags.FixedUpdate];
+            for (int i = 0; i < fixedUpdate.Count; i++)
             {
-                system.FixedUpdate();
+                fixedUpdate[i].FixedUpdate();
             }
         }
 
@@ -142,19 +144,22 @@
             float delta = Time.Delta;
             profiler.Reset();
 
-            foreach (var system in systems[SystemFlags.EarlyUpdate])
+            var earlyUpdate = systems[SystemFlags.EarlyUpdate];
+            for (int i = 0; i < earlyUpdate.Count; i++)
             {
-                system.Update(delta);
+                earlyUpdate[i].Update(delta);
             }
 
-            foreach (var system in systems[SystemFlags.Update])
+            var update = systems[SystemFlags.Update];
+            for (int i = 0; i < update.Count; i++)
             {
-                system.Update(delta);
+                update[i].Update(delta);
             }
 
-            foreach (var system in systems[SystemFlags.LateUpdate])
+            var lateUpdate = systems[SystemFlags.LateUpdate];
+            for (int i = 0; i < lateUpdate.Count; i++)
             {
-                system.Update(delta);
+                lateUpdate[i].Update(delta);
             }
 
             Dispatcher.ExecuteInvokes();

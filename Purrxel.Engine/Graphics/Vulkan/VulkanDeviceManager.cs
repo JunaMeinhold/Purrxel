@@ -48,7 +48,7 @@
             public VkFence Fence;
             public VkSemaphore AcquireSemaphore;
             public readonly UploadRing Ring = new();
-            public readonly List<Action> Deletions = [];
+            public readonly List<Deletion> Deletions = new(1024);
         }
 
         public static void InitializeDevice(VkPhysicalDevice adapter)
@@ -140,12 +140,11 @@
                 },
             };
 
-            nint* extensions = stackalloc nint[]
-            {
-                Marshal.StringToHGlobalAnsi("VK_KHR_swapchain"),
-                Marshal.StringToHGlobalAnsi("VK_KHR_push_descriptor"),
-                Marshal.StringToHGlobalAnsi("VK_EXT_robustness2"),
-            };
+            // u8 literals live in static data, so the pointers outlive the fixed blocks.
+            byte** extensions = stackalloc byte*[3];
+            fixed (byte* swapchain = "VK_KHR_swapchain"u8) extensions[0] = swapchain;
+            fixed (byte* pushDescriptor = "VK_KHR_push_descriptor"u8) extensions[1] = pushDescriptor;
+            fixed (byte* robustness2Name = "VK_EXT_robustness2"u8) extensions[2] = robustness2Name;
 
             VkDeviceCreateInfo info = new()
             {
@@ -154,7 +153,7 @@
                 QueueCreateInfoCount = 1,
                 PQueueCreateInfos = &queueInfo,
                 EnabledExtensionCount = 3,
-                PpEnabledExtensionNames = (byte**)extensions,
+                PpEnabledExtensionNames = extensions,
             };
 
             VkDevice device;
@@ -262,25 +261,67 @@
         }
 
         /// <summary>Destroys a GPU object once no frame in flight can still be using it.</summary>
-        public static void Defer(Action destroy)
+        internal static void Defer(Deletion deletion)
         {
             lock (deletionLock)
             {
                 if (Handle.Handle == 0) return;
-                frames[frameIndex].Deletions.Add(destroy);
+                frames[frameIndex].Deletions.Add(deletion);
             }
         }
 
         private static void RunDeletions(Frame frame)
         {
-            Action[] actions;
             lock (deletionLock)
             {
-                actions = [.. frame.Deletions];
+                foreach (ref readonly var deletion in CollectionsMarshal.AsSpan(frame.Deletions))
+                {
+                    Destroy(deletion);
+                }
                 frame.Deletions.Clear();
             }
+        }
 
-            foreach (var action in actions) action();
+        private static void Destroy(in Deletion deletion)
+        {
+            var allocator = (VkAllocationCallbacks*)null;
+            nint handle = (nint)deletion.Handle;
+            switch (deletion.Kind)
+            {
+                case DeletionKind.Buffer:
+                    Api.DestroyBuffer(Handle, new VkBuffer(handle), allocator);
+                    VulkanMemory.Free(deletion.Memory);
+                    break;
+
+                case DeletionKind.Image:
+                    Api.DestroyImage(Handle, new VkImage(handle), allocator);
+                    VulkanMemory.Free(deletion.Memory);
+                    break;
+
+                case DeletionKind.ImageView:
+                    Api.DestroyImageView(Handle, new VkImageView(handle), allocator);
+                    break;
+
+                case DeletionKind.Sampler:
+                    Api.DestroySampler(Handle, new VkSampler(handle), allocator);
+                    break;
+
+                case DeletionKind.Pipeline:
+                    Api.DestroyPipeline(Handle, new VkPipeline(handle), allocator);
+                    break;
+
+                case DeletionKind.PipelineLayout:
+                    Api.DestroyPipelineLayout(Handle, new VkPipelineLayout(handle), allocator);
+                    break;
+
+                case DeletionKind.DescriptorSetLayout:
+                    Api.DestroyDescriptorSetLayout(Handle, new VkDescriptorSetLayout(handle), allocator);
+                    break;
+
+                case DeletionKind.ImGuiTexture:
+                    UI.ImGuiManager.RemoveTexture(handle);
+                    break;
+            }
         }
 
         public static void WaitIdle()

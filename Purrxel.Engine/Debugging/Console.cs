@@ -1,6 +1,7 @@
 ﻿namespace Purrxel.Engine.Debugging
 {
     using Hexa.NET.ImGui;
+    using Hexa.NET.Utilities.Text;
     using Purrxel.Engine.Debugging.Collections;
     using System;
     using System.Collections.Generic;
@@ -242,6 +243,8 @@
 
                 // Wrap items.
 
+                byte* timeBuffer = stackalloc byte[64];
+
                 // Display items.
                 for (int i = 0; i < messages.Count; i++)
                 {
@@ -291,7 +294,11 @@
 
                         // Draw time stamp.
                         ImGui.PushStyleColor(ImGuiCol.Text, consoleColorPalette[ConsoleMessageType.Timestamp]);
-                        ImGui.Text(item.Timestamp.ToShortTimeString());
+                        StrBuilder time = new(timeBuffer, 64);
+                        time.Reset();
+                        time.Append(item.Timestamp, "t");
+                        time.End();
+                        ImGui.Text(time);
                         ImGui.PopStyleColor();
                     }
                 }

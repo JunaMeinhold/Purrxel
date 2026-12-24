@@ -86,9 +86,9 @@
         {
             float deltaTime = Time.FixedDelta;
 
-            foreach (var component in components)
+            for (int i = 0; i < components.Count; i++)
             {
-                component.PreTick(this);
+                components[i].PreTick(this);
             }
 
             for (int i = 0; i < actors.Count; i++)

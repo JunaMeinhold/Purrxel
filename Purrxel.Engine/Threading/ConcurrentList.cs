@@ -193,6 +193,19 @@
             }
         }
 
+        public void Sort(Comparison<T> comparison)
+        {
+            lock (SyncRoot)
+            {
+                _list.Sort(comparison);
+            }
+        }
+
+        public void UnsafeSort(Comparison<T> comparison)
+        {
+            _list.Sort(comparison);
+        }
+
         public void Sort(IComparer<T> comparer)
         {
             lock (SyncRoot)

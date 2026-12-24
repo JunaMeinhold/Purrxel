@@ -249,7 +249,7 @@
                 idx += WriteInt32(dest[idx..], (int)element.Classification);
                 idx += WriteInt32(dest[idx..], element.InstanceDataStepRate);
             }
-            if (Shader != null)
+            if (Shader is not null)
             {
                 BinaryPrimitives.WriteInt32LittleEndian(dest[idx..], (int)Shader->Length);
             }
@@ -260,7 +260,7 @@
 
             idx += 4;
 
-            if (Shader != null)
+            if (Shader is not null)
             {
                 Shader->CopyTo(dest[idx..]);
                 idx += (int)Shader->Length;
@@ -368,7 +368,7 @@
 
         public int SizeOf(Encoder encoder)
         {
-            if (Shader != null)
+            if (Shader is not null)
             {
                 return 28 +
                     SizeOf(Name, encoder) +
@@ -408,12 +408,12 @@
                 return false;
             }
 
-            if (Macros == other.Macros && Macros == null && other.Macros == null)
+            if (Macros == other.Macros && Macros is null && other.Macros is null)
             {
                 return true;
             }
 
-            if (Macros != other.Macros && (Macros == null || other.Macros == null))
+            if (Macros != other.Macros && (Macros is null || other.Macros is null))
             {
                 return false;
             }
@@ -448,12 +448,12 @@
                 return false;
             }
 
-            if (Macros == other.Macros && Macros == null && other.Macros == null)
+            if (Macros == other.Macros && Macros is null && other.Macros is null)
             {
                 return true;
             }
 
-            if (Macros != other.Macros && (Macros == null || other.Macros == null))
+            if (Macros != other.Macros && (Macros is null || other.Macros is null))
             {
                 return false;
             }

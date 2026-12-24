@@ -29,17 +29,17 @@
 
         public void Update(float delta)
         {
-            foreach (var component in components)
+            for (int i = 0; i < components.Count; i++)
             {
-                component.Update();
+                components[i].Update();
             }
         }
 
         public void FixedUpdate()
         {
-            foreach (var component in components)
+            for (int i = 0; i < components.Count; i++)
             {
-                component.FixedUpdate();
+                components[i].FixedUpdate();
             }
         }
 

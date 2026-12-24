@@ -13,7 +13,7 @@
 
         internal static void DisposeDefault()
         {
-            if (defaultSampler == null) return;
+            if (defaultSampler is null) return;
             VulkanDeviceManager.Api.DestroySampler(VulkanDeviceManager.Handle, defaultSampler.sampler, (VkAllocationCallbacks*)null);
             defaultSampler = null;
         }
@@ -65,8 +65,8 @@
 
         protected override void DisposeCore()
         {
-            var handle = sampler;
-            VulkanDeviceManager.Defer(() => VulkanDeviceManager.Api.DestroySampler(VulkanDeviceManager.Handle, handle, (VkAllocationCallbacks*)null));
+            
+            VulkanDeviceManager.Defer(new(DeletionKind.Sampler, (ulong)sampler.Handle));
         }
     }
 }

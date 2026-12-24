@@ -6,12 +6,12 @@
     using System.Runtime.CompilerServices;
     using System.Runtime.InteropServices;
 
-    /// <summary>The compiled shaders of a graphics pipeline and their binding layout.</summary>
+    /// <summary>The compiled shaders of a graphics pipeline.</summary>
     public class GraphicsPipeline : DisposableRefBase, IPipeline, IDisposable
     {
         private readonly GraphicsPipelineDesc desc;
         private readonly List<CompiledShader> shaders = [];
-        private PipelineBindings? layout;
+        private bool compiled;
         private volatile bool initialized;
 
         public GraphicsPipeline(GraphicsPipelineDesc desc, string? dbgName = null)
@@ -29,13 +29,11 @@
 
         public ShaderMacro[]? Macros => desc.Macros;
 
-        public bool IsValid => layout != null;
+        public bool IsValid => compiled;
 
         public bool IsInitialized => initialized;
 
         internal IReadOnlyList<CompiledShader> Shaders => shaders;
-
-        internal PipelineBindings Layout => layout!;
 
         public static event EventHandler? Reload;
 
@@ -56,8 +54,6 @@
         protected virtual void OnReload(object? sender, EventArgs args)
         {
             initialized = false;
-            layout?.Dispose();
-            layout = null;
             Compile(true);
             initialized = true;
         }
@@ -74,12 +70,13 @@
                 (desc.PixelShader, desc.PixelShaderEntrypoint, ShaderStage.Pixel),
             ];
 
+            compiled = false;
             shaders.Clear();
             foreach (var (path, entry, stage) in stages)
             {
-                if (path == null) continue;
+                if (path is null) continue;
                 var shader = ShaderCompiler.GetShaderOrCompileFile(entry, path, stage, macros, bypassCache);
-                if (shader == null)
+                if (shader is null)
                 {
                     OnCompile?.Invoke(this); // errors are already logged; states drop their objects.
                     return;
@@ -87,15 +84,13 @@
                 shaders.Add(shader);
             }
 
-            layout = new(shaders);
+            compiled = true;
             OnCompile?.Invoke(this);
         }
 
         protected override void DisposeCore()
         {
             Reload -= OnReload;
-            layout?.Dispose();
-            layout = null;
         }
     }
 }
