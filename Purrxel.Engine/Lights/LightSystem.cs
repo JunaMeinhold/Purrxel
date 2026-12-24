@@ -3,7 +3,7 @@
     using Purrxel.Engine.Core;
     using Purrxel.Engine.Graphics;
     using Purrxel.Engine.Graphics.Buffers;
-    using Purrxel.Engine.Graphics.D3D11;
+    using Purrxel.Engine.Graphics.Vulkan;
     using Purrxel.Engine.Queries.Generic;
     using Purrxel.Engine.Scenes;
     using System.Numerics;
@@ -62,9 +62,9 @@
             shadowDataBuffer = new(CpuAccessFlags.Write);
             shadowDataBuffer.Resize += BufferResize;
             lightParamsBuffer = new(CpuAccessFlags.Write);
-            D3D11GlobalResourceList.SetSRV("LightBuffer", lightBuffer.SRV);
-            D3D11GlobalResourceList.SetSRV("ShadowDataBuffer", shadowDataBuffer.SRV);
-            D3D11GlobalResourceList.SetCBV("LightParams", lightParamsBuffer);
+            GlobalResourceList.SetSRV("LightBuffer", lightBuffer.SRV);
+            GlobalResourceList.SetSRV("ShadowDataBuffer", shadowDataBuffer.SRV);
+            GlobalResourceList.SetCBV("LightParams", lightParamsBuffer);
         }
 
         public void Update(GraphicsContext context)
@@ -136,15 +136,15 @@
 
         private void BufferResize(object? sender, CapacityChangedEventArgs e)
         {
-            D3D11GlobalResourceList.SetSRV("LightBuffer", lightBuffer.SRV);
-            D3D11GlobalResourceList.SetSRV("ShadowDataBuffer", shadowDataBuffer.SRV);
+            GlobalResourceList.SetSRV("LightBuffer", lightBuffer.SRV);
+            GlobalResourceList.SetSRV("ShadowDataBuffer", shadowDataBuffer.SRV);
         }
 
         public void Destroy()
         {
-            D3D11GlobalResourceList.SetSRV("LightBuffer", null);
-            D3D11GlobalResourceList.SetSRV("ShadowDataBuffer", null);
-            D3D11GlobalResourceList.SetCBV("LightParams", null);
+            GlobalResourceList.SetSRV("LightBuffer", null);
+            GlobalResourceList.SetSRV("ShadowDataBuffer", null);
+            GlobalResourceList.SetCBV("LightParams", null);
             lightBuffer.Dispose();
             shadowDataBuffer.Dispose();
             activeLightsChanged.Clear();

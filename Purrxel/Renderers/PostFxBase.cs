@@ -2,7 +2,7 @@
 {
     using Hexa.NET.Mathematics;
     using Purrxel.Engine.Graphics;
-    using Purrxel.Engine.Graphics.D3D11;
+    using Purrxel.Engine.Graphics.Vulkan;
 
     public abstract class PostFxBase : IPostFx
     {

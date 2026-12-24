@@ -1,7 +1,7 @@
 ﻿namespace Purrxel.Engine.Graphics.Primitives
 {
     using Purrxel.Engine.Graphics;
-    using Purrxel.Engine.Graphics.D3D11;
+    using Purrxel.Engine.Graphics.Vulkan;
 
     public interface IPrimitive : IDisposable
     {

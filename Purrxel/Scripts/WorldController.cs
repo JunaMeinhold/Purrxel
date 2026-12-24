@@ -4,7 +4,7 @@
     using Hexa.NET.Mathematics;
     using Hexa.NET.Utilities.Text;
     using Purrxel.Engine.Core;
-    using Purrxel.Engine.Graphics.D3D11;
+    using Purrxel.Engine.Graphics.Vulkan;
     using Purrxel.Engine.Scripting;
     using Purrxel.Engine.Voxel;
     using System.Numerics;
@@ -71,7 +71,7 @@
 
         public override unsafe void Update()
         {
-            var context = D3D11DeviceManager.GraphicsContext;
+            var context = VulkanDeviceManager.GraphicsContext;
             world.WorldLoader.Upload(context);
             byte* buffer = stackalloc byte[2048];
             StrBuilder sb = new(buffer, 2048);

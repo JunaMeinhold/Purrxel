@@ -1,13 +1,10 @@
-﻿using Purrxel.Engine.Graphics.D3D11;
+﻿using Purrxel.Engine.Graphics.Vulkan;
 
 namespace Purrxel.Graphics.Effects.Blur
 {
-    using Hexa.NET.D3DCommon;
-    using Hexa.NET.DXGI;
     using Hexa.NET.Mathematics;
     using Purrxel.Engine.Graphics;
     using Purrxel.Engine.Graphics.Buffers;
-    using Purrxel.Engine.Graphics.D3D11;
     using System.Numerics;
     using System.Runtime.CompilerServices;
     using ShaderMacro = ShaderMacro;

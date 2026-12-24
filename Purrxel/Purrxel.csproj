@@ -9,6 +9,17 @@
 		<PublishAot>true</PublishAot>
 	</PropertyGroup>
 
+	<!-- Windows on ARM ships only an x64 vulkan-1.dll; x64 also covers ordinary PCs. -->
+	<PropertyGroup Condition="'$(RuntimeIdentifier)' == '' And '$(OS)' == 'Windows_NT'">
+		<RuntimeIdentifier>win-x64</RuntimeIdentifier>
+		<SelfContained>false</SelfContained>
+	</PropertyGroup>
+
+	<!-- Hexa.NET.DXC has no native binaries; take the shader compiler from the Vulkan SDK. -->
+	<ItemGroup Condition="'$(OS)' == 'Windows_NT'">
+		<None Include="$(VULKAN_SDK)\Bin\dxcompiler.dll" Link="dxcompiler.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+	</ItemGroup>
+
 	<ItemGroup>
 		<Compile Remove="assets\textures\weapons\**" />
 		<EmbeddedResource Remove="assets\textures\weapons\**" />
@@ -75,6 +86,12 @@
 		  <CopyToOutputDirectory>Always</CopyToOutputDirectory>
 		</None>
 		<None Update="assets\shaders\gbuffer.hlsl">
+			<CopyToOutputDirectory>Always</CopyToOutputDirectory>
+		</None>
+		<None Update="assets\shaders\debugdraw\vs.hlsl">
+			<CopyToOutputDirectory>Always</CopyToOutputDirectory>
+		</None>
+		<None Update="assets\shaders\debugdraw\ps.hlsl">
 			<CopyToOutputDirectory>Always</CopyToOutputDirectory>
 		</None>
 		<None Update="assets\shaders\common.hlsl">

@@ -1,10 +1,8 @@
 ﻿namespace Purrxel
 {
-    using Hexa.NET.D3D11;
-    using Hexa.NET.DXGI;
     using Hexa.NET.ImGui;
     using Purrxel.Engine.Graphics;
-    using Purrxel.Engine.Graphics.D3D11;
+    using Purrxel.Engine.Graphics.Vulkan;
     using Purrxel.Engine.Mathematics.Noise;
     using System.Numerics;
 
@@ -96,7 +94,7 @@
                     }
                 }
 
-                MappedSubresource mapped = context.Map(texture, 0, Map.WriteDiscard, 0);
+                MappedSubresource mapped = context.Map(texture, 0, Map.WriteDiscard);
 
                 pixels.CopyTo(mapped.AsSpan<Vector4>(size * size));
 
@@ -105,7 +103,7 @@
 
             ImGui.Separator();
 
-            ImGui.Image(new ImTextureRef(texId: texture.SRV.NativePointer), new(size));
+            ImGui.Image(new ImTextureRef(texId: texture.SRV.ImGuiId), new(size));
 
             ImGui.End();
         }

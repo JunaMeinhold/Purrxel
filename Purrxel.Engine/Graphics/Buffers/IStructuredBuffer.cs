@@ -1,8 +1,7 @@
 ﻿namespace Purrxel.Engine.Graphics.Buffers
 {
-    using Hexa.NET.D3D11;
     using Purrxel.Engine.Graphics;
-    using Purrxel.Engine.Graphics.D3D11;
+    using Purrxel.Engine.Graphics.Vulkan;
     using System;
 
     public interface IStructuredBuffer : IBuffer
@@ -13,9 +12,6 @@
 
         string? DebugName { get; }
 
-        BufferDesc Description { get; }
-
-        ResourceDimension Dimension { get; }
         bool IsDisposed { get; }
 
         int Length { get; }

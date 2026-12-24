@@ -1,14 +1,14 @@
 ﻿namespace Purrxel.Engine.Windows
 {
-    using Hexa.NET.D3D11;
     using Hexa.NET.DebugDraw;
+    using Hexa.NET.SDL2;
     using Purrxel.Engine.Core;
     using Purrxel.Engine.Core.Input;
     using Purrxel.Engine.Core.Input.Events;
     using Purrxel.Engine.Core.Windows;
     using Purrxel.Engine.Core.Windows.Events;
     using Purrxel.Engine.Debugging;
-    using Purrxel.Engine.Graphics.D3D11;
+    using Purrxel.Engine.Graphics.Vulkan;
     using Purrxel.Engine.Scenes;
     using Purrxel.Engine.UI;
     using System.Diagnostics;
@@ -21,10 +21,10 @@
         private readonly Scene scene;
         private Dispatcher renderDispatcher;
         private ImGuiManager renderer;
-        private DebugDrawD3D11Renderer debugDraw;
+        private DebugDrawRenderer debugDraw;
         private bool resize;
 
-        public GameWindow(Scene scene) : base(1280, 720)
+        public GameWindow(Scene scene) : base(1280, 720, SDLWindowFlags.Resizable | SDLWindowFlags.Vulkan)
         {
             this.scene = scene;
         }
@@ -40,14 +40,14 @@
 
         public override void RendererCreate()
         {
-            DXGIDeviceManager.Initialize();
+            VulkanInstanceManager.Initialize(this);
 
-            swapChain = DXGIDeviceManager.CreateSwapChain(this);
+            swapChain = VulkanInstanceManager.CreateSwapChain(this);
 
             SceneRenderer.Initialize(this);
             renderDispatcher = Dispatcher.CurrentDispatcher;
-            renderer = new(this, D3D11DeviceManager.Device.As<ID3D11Device>(), D3D11DeviceManager.Context.As<ID3D11DeviceContext>());
-            debugDraw = new(D3D11DeviceManager.Device.As<ID3D11Device>(), D3D11DeviceManager.Context.As<ID3D11DeviceContext>());
+            renderer = new(this);
+            debugDraw = new();
             SceneManager.SceneChanged += (_, _) => { firstFrame = true; };
             SceneManager.Load(scene);
         }
@@ -77,15 +77,16 @@
                         firstFrame = false;
                     }
                     scene.Tick();
-                    SceneRenderer.Render(D3D11DeviceManager.GraphicsContext, scene.Camera, scene);
+                    SceneRenderer.Render(VulkanDeviceManager.GraphicsContext, scene.Camera, scene);
                 }
             }
 
             ImGuiConsole.Draw();
 
-            swapChain.SetTarget(D3D11DeviceManager.GraphicsContext, false);
+            swapChain.SetTarget(VulkanDeviceManager.GraphicsContext, false);
             DebugDraw.SetViewport(default, new(Width, Height));
-            debugDraw.EndDraw(swapChain.RTV, swapChain.DSV);
+            debugDraw.EndDraw(swapChain.RTV);
+            swapChain.SetTarget(VulkanDeviceManager.GraphicsContext, false);
             renderer.EndFrame();
 
             swapChain.Present(Config.Default.VSync ? 1u : 0u);
@@ -98,7 +99,7 @@
             SceneManager.Unload();
             debugDraw.Dispose();
             swapChain.Dispose();
-            DXGIDeviceManager.Dispose();
+            VulkanInstanceManager.Dispose();
         }
 
         private long fpsFrameCount;

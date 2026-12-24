@@ -1,9 +1,7 @@
 ﻿namespace Purrxel.Graphics.Passes
 {
-    using Hexa.NET.D3D11;
-    using Hexa.NET.DXGI;
     using Purrxel.Engine.Graphics;
-    using Purrxel.Engine.Graphics.D3D11;
+    using Purrxel.Engine.Graphics.Vulkan;
     using Purrxel.Engine.Scenes;
     using Purrxel.Graphics.Graph;
 
@@ -21,10 +19,10 @@
         public override void Init(GraphResourceBuilder creator)
         {
             var gbuffer = this.gbuffer.Value!;
-            D3D11GlobalResourceList.SetSRV("GBufferA", gbuffer.SRVs[0]);
-            D3D11GlobalResourceList.SetSRV("GBufferB", gbuffer.SRVs[1]);
-            D3D11GlobalResourceList.SetSRV("GBufferC", gbuffer.SRVs[2]);
-            D3D11GlobalResourceList.SetSRV("GBufferD", gbuffer.SRVs[3]);
+            GlobalResourceList.SetSRV("GBufferA", gbuffer.SRVs[0]);
+            GlobalResourceList.SetSRV("GBufferB", gbuffer.SRVs[1]);
+            GlobalResourceList.SetSRV("GBufferC", gbuffer.SRVs[2]);
+            GlobalResourceList.SetSRV("GBufferD", gbuffer.SRVs[3]);
         }
 
         public override void Execute(GraphicsContext context, Scene scene, Camera camera, GraphResourceBuilder creator)

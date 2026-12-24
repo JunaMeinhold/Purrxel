@@ -1,7 +1,6 @@
 ﻿namespace Purrxel.Renderers
 {
     using Hexa.NET.DebugDraw;
-    using Hexa.NET.DXGI;
     using Hexa.NET.ImGui;
     using Purrxel;
     using Purrxel.Engine.Core;
@@ -9,7 +8,7 @@
     using Purrxel.Engine.Core.Input.Events;
     using Purrxel.Engine.Graphics;
     using Purrxel.Engine.Graphics.Buffers;
-    using Purrxel.Engine.Graphics.D3D11;
+    using Purrxel.Engine.Graphics.Vulkan;
     using Purrxel.Engine.Scenes;
     using Purrxel.Engine.Windows;
     using Purrxel.Graphics.Graph;
@@ -47,9 +46,9 @@
             pointClampSampler = new(SamplerStateDescription.PointClamp);
             linearClampSampler = new(SamplerStateDescription.LinearClamp);
 
-            D3D11GlobalResourceList.SetSampler("linearClampSampler", linearClampSampler);
-            D3D11GlobalResourceList.SetSampler("pointClampSampler", pointClampSampler);
-            D3D11GlobalResourceList.SetSampler("anisotropicClampSampler", anisotropicClampSampler);
+            GlobalResourceList.SetSampler("linearClampSampler", linearClampSampler);
+            GlobalResourceList.SetSampler("pointClampSampler", pointClampSampler);
+            GlobalResourceList.SetSampler("anisotropicClampSampler", anisotropicClampSampler);
 
             passes = new()
             {
@@ -69,8 +68,8 @@
             cameraBuffer = resourceBuilder.CreateConstantBuffer<CBCamera>("CameraBuffer", CpuAccessFlags.Write).Value!;
             var depthStencil = resourceBuilder.CreateDepthStencilBuffer("DepthStencil", new(Format.D32Float, rendererWidth, rendererHeight, 1), ResourceCreationFlags.None).Value!;
 
-            D3D11GlobalResourceList.SetCBV("CameraBuffer", cameraBuffer);
-            D3D11GlobalResourceList.SetSRV("DepthTex", depthStencil);
+            GlobalResourceList.SetCBV("CameraBuffer", cameraBuffer);
+            GlobalResourceList.SetSRV("DepthTex", depthStencil);
 
             foreach (var pass in passes)
             {

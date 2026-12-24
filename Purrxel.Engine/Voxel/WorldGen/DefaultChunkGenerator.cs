@@ -1,7 +1,7 @@
 ﻿namespace Purrxel.Engine.Voxel.WorldGen
 {
     using Hexa.NET.Mathematics;
-    using Purrxel.Engine.Graphics.D3D11;
+    using Purrxel.Engine.Graphics.Vulkan;
     using Purrxel.Engine.Mathematics.Noise;
     using Purrxel.Engine.Voxel;
     using Purrxel.Engine.Voxel.WorldGen.Biomes;

@@ -1,8 +1,6 @@
 ﻿namespace Purrxel.Engine.Objects
 {
-    using Hexa.NET.D3D11;
-    using HexaGen.Runtime.COM;
-    using Purrxel.Engine.Graphics.D3D11;
+    using Purrxel.Engine.Graphics.Vulkan;
     using System;
     using System.Numerics;
     using System.Runtime.InteropServices;
@@ -63,24 +61,21 @@
 
         public string RoughnessTextureMap { get; set; }
 
-        public ComPtr<ID3D11SamplerState> SamplerState { get; set; }
+        public SamplerState? SamplerState { get; set; }
 
-        public void Bind(ComPtr<ID3D11DeviceContext> context)
+        public void Bind(ResourceBindingList bindings)
         {
-            Ambient?.Bind(context, 0, ShaderStage.Pixel);
-            Diffuse?.Bind(context, 1, ShaderStage.Pixel);
-            Specular?.Bind(context, 2, ShaderStage.Pixel);
-            SpecularHighlight?.Bind(context, 3, ShaderStage.Pixel);
-            Bump?.Bind(context, 4, ShaderStage.Pixel);
-            Displacement?.Bind(context, 5, ShaderStage.Pixel);
-            StencilDecal?.Bind(context, 6, ShaderStage.Pixel);
-            AlphaTexture?.Bind(context, 7, ShaderStage.Pixel);
-            MetallicTexture?.Bind(context, 8, ShaderStage.Pixel);
-            RoughnessTexture?.Bind(context, 9, ShaderStage.Pixel);
-            Displacement?.Bind(context, 0, ShaderStage.Domain);
-            var samp = SamplerState;
-            context.PSSetSamplers(0, 1, &samp.Handle);
-            context.DSSetSamplers(0, 1, &samp.Handle);
+            bindings.SetSRV("ambientTexture", Ambient);
+            bindings.SetSRV("diffuseTexture", Diffuse);
+            bindings.SetSRV("specularTexture", Specular);
+            bindings.SetSRV("specularHighlightTexture", SpecularHighlight);
+            bindings.SetSRV("bumpTexture", Bump);
+            bindings.SetSRV("displacmentTexture", Displacement);
+            bindings.SetSRV("stencilDecalTexture", StencilDecal);
+            bindings.SetSRV("alphaTexture", AlphaTexture);
+            bindings.SetSRV("metallicTexture", MetallicTexture);
+            bindings.SetSRV("roughnessTexture", RoughnessTexture);
+            bindings.SetSampler("SampleTypeWrap", SamplerState);
         }
 
         public void Initialize()

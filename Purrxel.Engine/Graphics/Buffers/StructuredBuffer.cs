@@ -1,10 +1,8 @@
 ﻿namespace Purrxel.Engine.Graphics.Buffers
 {
-    using Hexa.NET.D3D11;
-    using HexaGen.Runtime.COM;
     using Purrxel.Engine.Core;
     using Purrxel.Engine.Graphics;
-    using Purrxel.Engine.Graphics.D3D11;
+    using Purrxel.Engine.Graphics.Vulkan;
     using System;
     using System.Runtime.CompilerServices;
 
@@ -12,14 +10,13 @@
     /// Represents a structured buffer in graphics memory containing elements of type <typeparamref name="T"/>.
     /// </summary>
     /// <typeparam name="T">The type of elements stored in the buffer. Must be an unmanaged type.</typeparam>
-    public unsafe class StructuredBuffer<T> : IStructuredBuffer where T : unmanaged
+    public unsafe class StructuredBuffer<T> : IStructuredBuffer, IDeviceBuffer where T : unmanaged
     {
         private const int DefaultCapacity = 128;
 
         private readonly string dbgName;
-        private ComPtr<ID3D11Buffer> buffer;
-        private ComPtr<ID3D11ShaderResourceView> srv;
-        private BufferDesc description;
+        private GpuBuffer buffer;
+        private readonly ShaderResourceView srv;
 
         private T* items;
         private uint count;
@@ -36,67 +33,33 @@
         /// <param name="cpuAccessFlags">The CPU access flags indicating how the CPU can access the buffer.</param>
         /// <param name="filename">The name of the file calling this constructor (automatically set by the compiler).</param>
         /// <param name="lineNumber">The line number in the file where this constructor is called (automatically set by the compiler).</param>
-        public StructuredBuffer(CpuAccessFlags cpuAccessFlags, [CallerFilePath] string filename = "", [CallerLineNumber] int lineNumber = 0)
+        public StructuredBuffer(CpuAccessFlags cpuAccessFlags, [CallerFilePath] string filename = "", [CallerLineNumber] int lineNumber = 0) : this(DefaultCapacity, cpuAccessFlags, filename, lineNumber)
         {
-            dbgName = $"StructuredBuffer: {Path.GetFileNameWithoutExtension(filename)}, Line:{lineNumber}";
-            description = new((uint)(sizeof(T) * DefaultCapacity), Usage.Default, (uint)BindFlag.ShaderResource, (uint)cpuAccessFlags, (uint)ResourceMiscFlag.BufferStructured, (uint)sizeof(T));
-            if (cpuAccessFlags.HasFlag(CpuAccessFlags.Write))
-            {
-                description.Usage = Usage.Dynamic;
-            }
-            if (cpuAccessFlags.HasFlag(CpuAccessFlags.Read))
-            {
-                description.Usage = Usage.Staging;
-            }
-            var device = D3D11DeviceManager.Device;
-            capacity = DefaultCapacity;
-            items = AllocT<T>(DefaultCapacity);
-            ZeroMemory(items, DefaultCapacity * sizeof(T));
-            SubresourceData subresourceData = new(items);
-            device.CreateBuffer(ref description, &subresourceData, out buffer);
-            Utils.SetDebugName(buffer, dbgName);
-            device.CreateShaderResourceView(buffer.As<ID3D11Resource>(), null, out srv);
-            Utils.SetDebugName(buffer, dbgName + ".SRV");
         }
 
-        /// <summary>
-        /// Initializes a new instance of the <see cref="StructuredBuffer{T}"/> class with a specified initial capacity.
-        /// </summary>
-        /// <param name="initialCapacity">The initial capacity of the buffer.</param>
-        /// <param name="cpuAccessFlags">The CPU access flags indicating how the CPU can access the buffer.</param>
-        /// <param name="filename">The name of the file calling this constructor (automatically set by the compiler).</param>
-        /// <param name="lineNumber">The line number in the file where this constructor is called (automatically set by the compiler).</param>
         public StructuredBuffer(uint initialCapacity, CpuAccessFlags cpuAccessFlags, [CallerFilePath] string filename = "", [CallerLineNumber] int lineNumber = 0)
         {
             dbgName = $"StructuredBuffer: {Path.GetFileNameWithoutExtension(filename)}, Line:{lineNumber}";
-            description = new((uint)(sizeof(T) * (int)initialCapacity), Usage.Default, (uint)BindFlag.ShaderResource, (uint)cpuAccessFlags, (uint)ResourceMiscFlag.BufferStructured, (uint)sizeof(T));
-            if (cpuAccessFlags.HasFlag(CpuAccessFlags.Write))
-            {
-                description.Usage = Usage.Dynamic;
-            }
-            if (cpuAccessFlags.HasFlag(CpuAccessFlags.Read))
-            {
-                description.Usage = Usage.Staging;
-            }
-            var device = D3D11DeviceManager.Device;
             capacity = initialCapacity;
             items = AllocT<T>(initialCapacity);
             ZeroMemory(items, (int)initialCapacity * sizeof(T));
-            SubresourceData subresourceData = new(items);
-            device.CreateBuffer(ref description, &subresourceData, out buffer);
-            Utils.SetDebugName(buffer, dbgName);
-            device.CreateShaderResourceView(buffer.As<ID3D11Resource>(), null, out srv);
-            Utils.SetDebugName(buffer, dbgName + ".SRV");
+            buffer = Create();
+            srv = new(this);
         }
 
-        /// <summary>
-        /// Gets the shader resource view (SRV) associated with the buffer.
-        /// </summary>
+        private GpuBuffer Create()
+        {
+            var created = new GpuBuffer((ulong)capacity * (ulong)sizeof(T), Hexa.NET.Vulkan.VkBufferUsageFlags.StorageBufferBit);
+            VulkanDeviceManager.GraphicsContext.UploadBuffer(created, 0, items, (ulong)capacity * (ulong)sizeof(T));
+            return created;
+        }
+
+        GpuBuffer IDeviceBuffer.Buffer => buffer;
+
+        public BufferRange GetRange(uint minimumSize) => new((ulong)buffer.Handle.Handle, 0, buffer.Size);
+
         public ShaderResourceView SRV => srv;
 
-        /// <summary>
-        /// Gets the number of elements currently in the buffer.
-        /// </summary>
         public uint Count => count;
 
         /// <summary>
@@ -123,16 +86,8 @@
                 items = tmp;
                 capacity = value;
                 count = capacity < count ? capacity : count;
-                srv.Dispose();
-
                 buffer.Dispose();
-                var device = D3D11DeviceManager.Device;
-                SubresourceData subresourceData = new(items);
-                device.CreateBuffer(ref description, &subresourceData, out buffer);
-                Utils.SetDebugName(buffer, dbgName);
-
-                device.CreateShaderResourceView(buffer.As<ID3D11Resource>(), null, out srv);
-                Utils.SetDebugName(buffer, dbgName + ".SRV");
+                buffer = Create();
 
                 handlers.Invoke(this, new((int)oldCapacity, (int)value));
             }
@@ -147,26 +102,8 @@
         /// <summary>
         /// Gets the description of the buffer, specifying its size, usage, and other properties.
         /// </summary>
-        public BufferDesc Description => description;
+        public int Length => (int)buffer.Size;
 
-        /// <summary>
-        /// Gets the length, in bytes, of the buffer.
-        /// </summary>
-        public int Length => (int)description.ByteWidth;
-
-        /// <summary>
-        /// Gets the dimension (type) of the resource.
-        /// </summary>
-        public ResourceDimension Dimension => ResourceDimension.Buffer;
-
-        /// <summary>
-        /// Gets the native pointer associated with the buffer.
-        /// </summary>
-        public nint NativePointer => (nint)buffer.Handle;
-
-        /// <summary>
-        /// Gets or sets the debug name of the buffer.
-        /// </summary>
         public string? DebugName { get => dbgName; }
 
         /// <summary>
@@ -356,7 +293,7 @@
         {
             if (isDirty)
             {
-                context.Write(this, items, (int)count);
+                context.UploadBuffer(buffer, 0, items, (ulong)count * (ulong)sizeof(T));
                 isDirty = false;
                 return true;
             }
@@ -372,7 +309,6 @@
             {
                 handlers.Clear();
 
-                srv.Dispose();
                 buffer.Dispose();
                 if (items != null)
                 {

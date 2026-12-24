@@ -1,7 +1,7 @@
 ﻿namespace Purrxel.Graphics.Effects
 {
     using Purrxel.Engine.Graphics;
-    using Purrxel.Engine.Graphics.D3D11;
+    using Purrxel.Engine.Graphics.Vulkan;
 
     public class FXAAEffect : DisposableBase
     {

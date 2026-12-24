@@ -1,8 +1,7 @@
 ﻿namespace Purrxel.Graphics.Passes
 {
-    using Hexa.NET.DXGI;
     using Purrxel.Engine.Graphics;
-    using Purrxel.Engine.Graphics.D3D11;
+    using Purrxel.Engine.Graphics.Vulkan;
     using Purrxel.Engine.Scenes;
     using Purrxel.Graphics.Effects;
     using Purrxel.Graphics.Graph;
@@ -20,7 +19,7 @@
 
         public override void Init(GraphResourceBuilder creator)
         {
-            D3D11GlobalResourceList.SetSRV("AOBuffer", aoBuffer.Value!);
+            GlobalResourceList.SetSRV("AOBuffer", aoBuffer.Value!);
         }
 
         public override void Execute(GraphicsContext context, Scene scene, Camera camera, GraphResourceBuilder creator)
@@ -34,7 +33,7 @@
 
         protected override void DisposeCore()
         {
-            D3D11GlobalResourceList.SetSRV("AOBuffer", null);
+            GlobalResourceList.SetSRV("AOBuffer", null);
             hbao.Dispose();
         }
     }

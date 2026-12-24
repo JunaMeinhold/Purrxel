@@ -1,20 +1,21 @@
 ﻿namespace Purrxel.Engine.UI
 {
     using Hexa.NET.ImGui;
-    using Hexa.NET.ImGui.Backends.D3D11;
     using Hexa.NET.ImGui.Backends.SDL2;
     using Hexa.NET.ImGui.Utilities;
     using Hexa.NET.ImGuizmo;
     using Hexa.NET.ImNodes;
     using Hexa.NET.ImPlot;
-    using HexaGen.Runtime.COM;
     using Purrxel.Engine.Core;
     using Purrxel.Engine.Core.Windows;
+    using Purrxel.Engine.Graphics.Vulkan;
     using System.Numerics;
-    using ID3D11Device = Hexa.NET.D3D11.ID3D11Device;
-    using ID3D11DeviceContext = Hexa.NET.D3D11.ID3D11DeviceContext;
+    using Backend = Hexa.NET.ImGui.Backends.Vulkan;
     using SDLEvent = Hexa.NET.SDL2.SDLEvent;
     using SDLWindow = Hexa.NET.SDL2.SDLWindow;
+    using VkImageLayout = Hexa.NET.Vulkan.VkImageLayout;
+    using VkImageView = Hexa.NET.Vulkan.VkImageView;
+    using VkStructureType = Hexa.NET.Vulkan.VkStructureType;
 
     public class ImGuiManager
     {
@@ -22,14 +23,14 @@
         private ImNodesContextPtr nodesContext;
         private ImPlotContextPtr plotContext;
 
+        private static bool backendAlive;
         private bool disposedValue;
 
-        public unsafe ImGuiManager(CoreWindow window, ComPtr<ID3D11Device> device, ComPtr<ID3D11DeviceContext> context, ImGuiConfigFlags flags = ImGuiConfigFlags.NavEnableKeyboard | ImGuiConfigFlags.NavEnableGamepad | ImGuiConfigFlags.DockingEnable | ImGuiConfigFlags.ViewportsEnable)
+        public unsafe ImGuiManager(CoreWindow window, ImGuiConfigFlags flags = ImGuiConfigFlags.NavEnableKeyboard | ImGuiConfigFlags.NavEnableGamepad | ImGuiConfigFlags.DockingEnable | ImGuiConfigFlags.ViewportsEnable)
         {
             guiContext = ImGui.CreateContext(null);
             ImGui.SetCurrentContext(guiContext);
 
-            ImGui.SetCurrentContext(guiContext);
             ImGuizmo.SetImGuiContext(guiContext);
             ImPlot.SetImGuiContext(guiContext);
             ImNodes.SetImGuiContext(guiContext);
@@ -49,7 +50,6 @@
             io.ConfigErrorRecoveryEnableAssert = false;
             io.ConfigErrorRecoveryEnableTooltip = true;
 
-
             uint[] range = [0xE700, 0xF800, 0];
 
             ImGuiFontBuilder builder = new();
@@ -60,13 +60,57 @@
             SDLWindow* windowPtr = window.GetWindow();
 
             ImGuiImplSDL2.SetCurrentContext(guiContext);
-            ImGuiImplSDL2.InitForD3D((Hexa.NET.ImGui.Backends.SDL2.SDLWindow*)windowPtr);
+            ImGuiImplSDL2.InitForVulkan((Hexa.NET.ImGui.Backends.SDL2.SDLWindow*)windowPtr);
 
-            ImGuiImplD3D11.SetCurrentContext(guiContext);
-            ImGuiImplD3D11.Init(new((Hexa.NET.ImGui.Backends.D3D11.ID3D11Device*)device.Handle), new((Hexa.NET.ImGui.Backends.D3D11.ID3D11DeviceContext*)context.Handle));
-            ImGuiImplD3D11.NewFrame();
+            Backend.ImGuiImplVulkan.SetCurrentContext(guiContext);
+
+            // Matches the swap chain back buffer and what the backend picks for secondary viewports.
+            uint colorFormat = (uint)Graphics.Vulkan.Format.B8G8R8A8Unorm;
+            Backend.ImGuiImplVulkanInitInfo info = new()
+            {
+                ApiVersion = Hexa.NET.Vulkan.Vulkan.MakeApiVersion(0, 1, 3, 0),
+                Instance = new((nint)VulkanInstanceManager.InstanceHandle.Handle),
+                PhysicalDevice = new((nint)VulkanInstanceManager.Adapter.Handle),
+                Device = new((nint)VulkanDeviceManager.Handle.Handle),
+                QueueFamily = VulkanInstanceManager.QueueFamily,
+                Queue = new((nint)VulkanDeviceManager.Queue.Handle),
+                DescriptorPoolSize = 1024,
+                MinImageCount = 2,
+                ImageCount = 3,
+                MSAASamples = 1,
+                UseDynamicRendering = 1,
+                PipelineRenderingCreateInfo = new()
+                {
+                    SType = (uint)VkStructureType.PipelineRenderingCreateInfo,
+                    ColorAttachmentCount = 1,
+                    PColorAttachmentFormats = &colorFormat,
+                },
+            };
+            if (!Backend.ImGuiImplVulkan.Init(ref info))
+            {
+                throw new InvalidOperationException("Failed to initialize the ImGui Vulkan backend.");
+            }
+            backendAlive = true;
 
             Application.RegisterHook(MessageHook);
+        }
+
+        /// <summary>Makes an image view usable as an ImGui texture id.</summary>
+        public static nint RegisterTexture(VkImageView view)
+        {
+            var set = Backend.ImGuiImplVulkan.AddTexture(
+                new((nint)SamplerState.Default.Handle),
+                new((nint)view.Handle),
+                new((nint)VkImageLayout.General));
+            return set.Handle;
+        }
+
+        public static void UnregisterTexture(nint id)
+        {
+            VulkanDeviceManager.Defer(() =>
+            {
+                if (backendAlive) Backend.ImGuiImplVulkan.RemoveTexture(new(id));
+            });
         }
 
         private static unsafe bool MessageHook(SDLEvent @event)
@@ -85,7 +129,7 @@
             ImPlot.SetCurrentContext(plotContext);
 
             ImGuiImplSDL2.NewFrame();
-            ImGuiImplD3D11.NewFrame();
+            Backend.ImGuiImplVulkan.NewFrame();
             ImGui.NewFrame();
             ImGuizmo.BeginFrame();
 
@@ -96,12 +140,16 @@
 
         public static uint DockSpaceId { get; private set; }
 
+        /// <summary>Draws into the render target currently set on the graphics context.</summary>
         public unsafe void EndFrame()
         {
             var io = ImGui.GetIO();
             ImGui.Render();
             ImGui.EndFrame();
-            ImGuiImplD3D11.RenderDrawData(ImGui.GetDrawData());
+
+            var context = VulkanDeviceManager.GraphicsContext;
+            context.RecordInRendering(commandBuffer => Backend.ImGuiImplVulkan.RenderDrawData(ImGui.GetDrawData(), new((nint)commandBuffer.Handle), default));
+            context.EndRendering();
 
             if ((io.ConfigFlags & ImGuiConfigFlags.ViewportsEnable) != 0)
             {
@@ -119,11 +167,13 @@
 
             Application.UnregisterHook(MessageHook);
 
-            ImGuiImplD3D11.Shutdown();
+            VulkanDeviceManager.WaitIdle();
+            backendAlive = false;
+            Backend.ImGuiImplVulkan.Shutdown();
             ImGuiImplSDL2.Shutdown();
 
             ImGuiImplSDL2.SetCurrentContext(null);
-            ImGuiImplD3D11.SetCurrentContext(null);
+            Backend.ImGuiImplVulkan.SetCurrentContext(null);
 
             ImNodes.DestroyContext(nodesContext);
             ImNodes.SetCurrentContext(null);

@@ -12,19 +12,19 @@
 	</PropertyGroup>
 
 	<PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
-		<DefineConstants>$(DefineConstants);WINDOWS;D3D11;D3D_DEBUG;</DefineConstants>
+		<DefineConstants>$(DefineConstants);WINDOWS;VULKAN;</DefineConstants>
 	</PropertyGroup>
 
 	<PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-		<DefineConstants>$(DefineConstants);WINDOWS;D3D11;D3D_DEBUG;</DefineConstants>
+		<DefineConstants>$(DefineConstants);WINDOWS;VULKAN;</DefineConstants>
 	</PropertyGroup>
 
 	<PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU'">
-		<DefineConstants>$(DefineConstants);WINDOWS;D3D11;D3D_DEBUG;</DefineConstants>
+		<DefineConstants>$(DefineConstants);WINDOWS;VULKAN;</DefineConstants>
 	</PropertyGroup>
 
 	<PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-		<DefineConstants>$(DefineConstants);WINDOWS;D3D11;D3D_DEBUG;</DefineConstants>
+		<DefineConstants>$(DefineConstants);WINDOWS;VULKAN;</DefineConstants>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -34,14 +34,11 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Hexa.NET.D3D11" Version="1.0.6" />
-		<PackageReference Include="Hexa.NET.D3D11On12" Version="1.0.6" />
-		<PackageReference Include="Hexa.NET.D3D12" Version="1.0.6" />
-		<PackageReference Include="Hexa.NET.D3DCommon" Version="1.0.6" />
-		<PackageReference Include="Hexa.NET.D3DCompiler" Version="1.0.6" />
 		<PackageReference Include="Hexa.NET.DirectXTex" Version="2.0.4" />
-		<PackageReference Include="Hexa.NET.DXGI" Version="1.0.6" />
+		<PackageReference Include="Hexa.NET.DXC" Version="1.0.6" />
+		<PackageReference Include="Hexa.NET.SPIRVReflect" Version="1.0.1" />
 		<PackageReference Include="Hexa.NET.Vulkan" Version="1.2.0" />
+		<PackageReference Include="Hexa.NET.Vulkan.EXT" Version="1.2.0" />
 		<PackageReference Include="Hexa.NET.Vulkan.KHR" Version="1.2.0" />
 		<PackageReference Include="Hexa.NET.X3DAudio" Version="1.0.6" />
 		<PackageReference Include="Hexa.NET.XAudio2" Version="1.0.6" />

@@ -4,7 +4,7 @@
     using Hexa.NET.Mathematics.Sky.Preetham;
     using Purrxel.Engine.Graphics;
     using Purrxel.Engine.Graphics.Buffers;
-    using Purrxel.Engine.Graphics.D3D11;
+    using Purrxel.Engine.Graphics.Vulkan;
     using Purrxel.Engine.Graphics.Primitives;
     using Purrxel.Engine.Scenes;
     using System.Numerics;

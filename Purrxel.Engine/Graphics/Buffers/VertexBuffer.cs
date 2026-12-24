@@ -1,75 +1,43 @@
 ﻿namespace Purrxel.Engine.Graphics.Buffers
 {
-    using Hexa.NET.D3D11;
-    using HexaGen.Runtime.COM;
     using Purrxel.Engine.Graphics;
-    using Purrxel.Engine.Graphics.D3D11;
+    using Purrxel.Engine.Graphics.Vulkan;
     using Purrxel.Engine.Resources;
 
-    public unsafe class VertexBuffer<T> : Resource, IBuffer where T : unmanaged
+    public unsafe class VertexBuffer<T> : Resource, IDeviceBuffer where T : unmanaged
     {
-        private BufferDesc desc;
         private int vertexCount;
-        private ComPtr<ID3D11Buffer> vertexBuffer;
-        private readonly uint stride;
+        private GpuBuffer buffer;
+        private readonly uint stride = (uint)sizeof(T);
         private readonly bool canWrite;
         private readonly bool canRead;
 
         public VertexBuffer(CpuAccessFlags cpuAccessFlags, int capacity)
         {
-            var device = D3D11DeviceManager.Device;
             vertexCount = capacity;
-            stride = (uint)sizeof(T);
-            if (cpuAccessFlags == 0) throw new ArgumentException("Vertex Buffer cannot be immutable", nameof(cpuAccessFlags));
-
-            Usage usage = Usage.Immutable;
-            if ((cpuAccessFlags & CpuAccessFlags.Write) != 0)
-            {
-                usage = Usage.Dynamic;
-                canWrite = true;
-            }
-            if ((cpuAccessFlags & CpuAccessFlags.Read) != 0)
-            {
-                usage = Usage.Staging;
-                canRead = true;
-            }
-
-            desc = new((uint)(capacity * sizeof(T)), usage, (uint)BindFlag.VertexBuffer, (uint)cpuAccessFlags, structureByteStride: (uint)sizeof(T));
-            device.CreateBuffer(ref desc, null, out vertexBuffer);
+            canWrite = (cpuAccessFlags & CpuAccessFlags.Write) != 0;
+            canRead = (cpuAccessFlags & CpuAccessFlags.Read) != 0;
+            buffer = Create(capacity);
         }
 
-        public VertexBuffer(CpuAccessFlags cpuAccessFlags, Span<T> vertices)
+        public VertexBuffer(CpuAccessFlags cpuAccessFlags, Span<T> vertices) : this(cpuAccessFlags, vertices.Length)
         {
-            var device = D3D11DeviceManager.Device;
-            stride = (uint)sizeof(T);
-
-            Usage usage = Usage.Immutable;
-            if ((cpuAccessFlags & CpuAccessFlags.Write) != 0)
-            {
-                usage = Usage.Dynamic;
-                canWrite = true;
-            }
-            if ((cpuAccessFlags & CpuAccessFlags.Read) != 0)
-            {
-                usage = Usage.Staging;
-                canRead = true;
-            }
-
-            desc = new((uint)(vertices.Length * sizeof(T)), usage, (uint)BindFlag.VertexBuffer, (uint)cpuAccessFlags, structureByteStride: (uint)sizeof(T));
-
             fixed (T* pVertices = vertices)
             {
-                SubresourceData subresource = new(pVertices);
-                device.CreateBuffer(ref desc, ref subresource, out vertexBuffer);
+                VulkanDeviceManager.GraphicsContext.UploadBuffer(buffer, 0, pVertices, (ulong)(vertices.Length * sizeof(T)));
             }
-            vertexCount = vertices.Length;
         }
+
+        private static GpuBuffer Create(int capacity) => new((ulong)(capacity * sizeof(T)), Hexa.NET.Vulkan.VkBufferUsageFlags.VertexBufferBit);
+
+        GpuBuffer IDeviceBuffer.Buffer => buffer;
+
+        public BufferRange GetRange(uint minimumSize) => new((ulong)buffer.Handle.Handle, 0, buffer.Size);
 
         public int Count => vertexCount;
 
         public unsafe int Stride { get; } = sizeof(T);
 
-        public nint NativePointer => (nint)vertexBuffer.Handle;
 
         public bool CanWrite => canWrite;
 
@@ -77,20 +45,14 @@
 
         public void Resize(int size)
         {
-            var device = D3D11DeviceManager.Device;
-            if (vertexBuffer.Handle != null)
-            {
-                vertexBuffer.Release();
-                vertexBuffer = default;
-            }
-            desc.ByteWidth = (uint)(size * sizeof(T));
-            device.CreateBuffer(ref desc, null, out vertexBuffer);
+            buffer.Dispose();
+            buffer = Create(size);
             vertexCount = size;
         }
 
         public void Write(GraphicsContext context, T* verts, int count)
         {
-            context.Write(this, verts, count);
+            context.UploadBuffer(buffer, 0, verts, (ulong)(count * sizeof(T)));
         }
 
         public void Bind(GraphicsContext context)
@@ -103,15 +65,6 @@
             context.SetVertexBuffer((uint)slot, this, stride);
         }
 
-        public static implicit operator ComPtr<ID3D11Buffer>(VertexBuffer<T> buffer) => buffer.vertexBuffer;
-
-        protected override void DisposeCore()
-        {
-            if (vertexBuffer.Handle != null)
-            {
-                vertexBuffer.Release();
-                vertexBuffer = null;
-            }
-        }
+        protected override void DisposeCore() => buffer.Dispose();
     }
 }

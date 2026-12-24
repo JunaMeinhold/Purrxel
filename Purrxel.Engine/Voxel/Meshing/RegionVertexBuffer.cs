@@ -1,9 +1,9 @@
-namespace Purrxel.Engine.Voxel.Meshing
+﻿namespace Purrxel.Engine.Voxel.Meshing
 {
-    using Hexa.NET.D3D11;
     using Hexa.NET.Mathematics;
     using Purrxel.Engine.Graphics;
     using Purrxel.Engine.Graphics.Buffers;
+    using Purrxel.Engine.Graphics.Vulkan;
     using Purrxel.Engine.Voxel;
     using System;
     using System.Threading;
@@ -48,13 +48,13 @@ namespace Purrxel.Engine.Voxel.Meshing
                 vertexBuffer = VertexBufferPool<VoxelVertex>.Shared.Rent(size);
             }
 
-            mappedResource = context.Map(vertexBuffer, 0, Hexa.NET.D3D11.Map.WriteDiscard, 0);
+            mappedResource = context.Map(vertexBuffer, 0, Graphics.Vulkan.Map.WriteDiscard);
         }
 
         public void Unmap(GraphicsContext context)
         {
             mappedResource = default;
-            context.Unmap(vertexBuffer!, 0);
+            context.Unmap(vertexBuffer!, 0, (ulong)count * stride);
             vertexCount = count;
             dirty = false;
             _lock.Exit();

@@ -100,7 +100,7 @@ float3 calculateZenithLuminanceYxy(in float t, in float thetaS)
 
 float3 calculatePerezLuminanceYxy(in float theta, in float gamma, in float3 A, in float3 B, in float3 C, in float3 D, in float3 E)
 {
-	return (1.0 + A * exp(B / cos(theta))) * (1.0 + C * exp(D * gamma) + E * cos(gamma) * cos(gamma));
+	return (1.0 + A * exp(B / max(cos(theta), 1e-6))) * (1.0 + C * exp(D * gamma) + E * cos(gamma) * cos(gamma));
 }
 
 float3 calculateSkyLuminanceRGB(in float3 s, in float3 e, in float t)

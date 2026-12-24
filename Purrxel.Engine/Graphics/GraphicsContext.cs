@@ -1,316 +1,598 @@
 ﻿namespace Purrxel.Engine.Graphics
 {
-    using Hexa.NET.D3D11;
-    using Hexa.NET.DXGI;
-    using HexaGen.Runtime.COM;
-    using Purrxel.Engine.Graphics.D3D11;
+    using Hexa.NET.Vulkan;
+    using Purrxel.Engine.Graphics.Vulkan;
     using System.Numerics;
-    using System.Runtime.CompilerServices;
     using Viewport = Hexa.NET.Mathematics.Viewport;
 
+    /// <summary>
+    /// Immediate style recording into the current frame's command buffer. Rendering scopes are opened on the first
+    /// draw and closed by anything that is not allowed inside one.
+    /// </summary>
     public unsafe class GraphicsContext
     {
-        private ComPtr<ID3D11DeviceContext3> context;
-        private D3D11PipelineState? lastState;
+        private const int MaxTargets = 4;
+        private const int MaxVertexBuffers = 8;
 
-        public ComPtr<ID3D11DeviceContext3> NativeContext => context;
+        private readonly RenderTargetView?[] targets = new RenderTargetView?[MaxTargets];
+        private int targetCount;
+        private DepthStencilView? depthTarget;
+        private bool rendering;
+        private VkRect2D renderArea;
 
-        public GraphicsContext(ComPtr<ID3D11DeviceContext3> context)
+        private Viewport viewport;
+        private VkRect2D scissor;
+        private VulkanPipelineState? lastState;
+
+        private readonly (IBuffer? Buffer, uint Stride, uint Offset)[] vertexBuffers = new (IBuffer?, uint, uint)[MaxVertexBuffers];
+        private IBuffer? indexBuffer;
+        private Format indexFormat;
+        private int indexOffset;
+
+        private readonly Dictionary<IResource, UploadRing.Slice> mapped = [];
+        private readonly Dictionary<IResource, ulong> mappedSizes = [];
+
+        private static VkCommandBuffer Cmd => VulkanDeviceManager.CommandBuffer;
+
+        private static Device Api => VulkanDeviceManager.Api;
+
+        internal GraphicsPipelineState? GraphicsState { get; set; }
+
+        internal ComputePipelineState? ComputeState { get; set; }
+
+        public VkCommandBuffer NativeContext => Cmd;
+
+        internal void ResetState()
         {
-            this.context = context;
+            rendering = false;
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        #region Synchronization
+
+        private static void Barrier()
+        {
+            VkMemoryBarrier2 memory = new()
+            {
+                SType = VkStructureType.MemoryBarrier2,
+                SrcStageMask = (ulong)VkPipelineStageFlagBits2.Stage2AllCommandsBit,
+                SrcAccessMask = (ulong)VkAccessFlagBits2.Access2MemoryWriteBit,
+                DstStageMask = (ulong)VkPipelineStageFlagBits2.Stage2AllCommandsBit,
+                DstAccessMask = (ulong)VkAccessFlagBits2.Access2MemoryReadBit | (ulong)VkAccessFlagBits2.Access2MemoryWriteBit,
+            };
+            VkDependencyInfo dependency = new()
+            {
+                SType = VkStructureType.DependencyInfo,
+                MemoryBarrierCount = 1,
+                PMemoryBarriers = &memory,
+            };
+            Api.CmdPipelineBarrier2(Cmd, &dependency);
+        }
+
+        internal static void TransitionImage(VkImage image, VkImageSubresourceRange range, VkImageLayout oldLayout, VkImageLayout newLayout)
+        {
+            VkImageMemoryBarrier2 barrier = new()
+            {
+                SType = VkStructureType.ImageMemoryBarrier2,
+                SrcStageMask = (ulong)VkPipelineStageFlagBits2.Stage2AllCommandsBit,
+                SrcAccessMask = (ulong)VkAccessFlagBits2.Access2MemoryWriteBit,
+                DstStageMask = (ulong)VkPipelineStageFlagBits2.Stage2AllCommandsBit,
+                DstAccessMask = (ulong)VkAccessFlagBits2.Access2MemoryReadBit | (ulong)VkAccessFlagBits2.Access2MemoryWriteBit,
+                OldLayout = oldLayout,
+                NewLayout = newLayout,
+                SrcQueueFamilyIndex = Hexa.NET.Vulkan.Vulkan.VK_QUEUE_FAMILY_IGNORED,
+                DstQueueFamilyIndex = Hexa.NET.Vulkan.Vulkan.VK_QUEUE_FAMILY_IGNORED,
+                Image = image,
+                SubresourceRange = range,
+            };
+            VkDependencyInfo dependency = new()
+            {
+                SType = VkStructureType.DependencyInfo,
+                ImageMemoryBarrierCount = 1,
+                PImageMemoryBarriers = &barrier,
+            };
+            Api.CmdPipelineBarrier2(Cmd, &dependency);
+        }
+
+        /// <summary>Moves a new image to the general layout and zeroes it, as D3D does.</summary>
+        internal void InitializeImage(GpuImage image)
+        {
+            EndRendering();
+            TransitionImage(image.Handle, image.Range(), VkImageLayout.Undefined, VkImageLayout.General);
+            var range = image.Range();
+            if (image.IsDepth)
+            {
+                VkClearDepthStencilValue value = new() { Depth = 1 };
+                Api.CmdClearDepthStencilImage(Cmd, image.Handle, VkImageLayout.General, &value, 1, &range);
+            }
+            else if ((int)image.Format < 131) // block compressed images cannot be cleared
+            {
+                VkClearColorValue value = default;
+                Api.CmdClearColorImage(Cmd, image.Handle, VkImageLayout.General, &value, 1, &range);
+            }
+            Barrier();
+        }
+
+        #endregion Synchronization
+
+        #region Uploads
+
+        internal void UploadBuffer(GpuBuffer target, ulong offset, void* data, ulong size)
+        {
+            if (size == 0) return;
+            var slice = VulkanDeviceManager.Ring.Allocate(size, 16);
+            System.Buffer.MemoryCopy(data, slice.Data, size, size);
+            CopyToBuffer(slice, target, offset, size);
+        }
+
+        private void CopyToBuffer(UploadRing.Slice slice, GpuBuffer target, ulong offset, ulong size)
+        {
+            EndRendering();
+            Barrier();
+            VkBufferCopy region = new() { SrcOffset = slice.Offset.ToDeviceSize(), DstOffset = offset.ToDeviceSize(), Size = size.ToDeviceSize() };
+            Api.CmdCopyBuffer(Cmd, slice.Buffer, target.Handle, 1, &region);
+            Barrier();
+        }
+
+        internal void UploadImage(GpuImage target, int mip, int layer, void* data, ulong size)
+        {
+            var slice = VulkanDeviceManager.Ring.Allocate(size, 16);
+            System.Buffer.MemoryCopy(data, slice.Data, size, size);
+            CopyToImage(slice, target, mip, layer);
+        }
+
+        private void CopyToImage(UploadRing.Slice slice, GpuImage target, int mip, int layer, Box? region = null)
+        {
+            EndRendering();
+            Barrier();
+            VkBufferImageCopy copy = new()
+            {
+                BufferOffset = slice.Offset.ToDeviceSize(),
+                ImageSubresource = new()
+                {
+                    AspectMask = target.Aspect,
+                    MipLevel = (uint)mip,
+                    BaseArrayLayer = (uint)layer,
+                    LayerCount = 1,
+                },
+                ImageExtent = new()
+                {
+                    Width = (uint)Math.Max(target.Width >> mip, 1),
+                    Height = (uint)Math.Max(target.Height >> mip, 1),
+                    Depth = (uint)Math.Max(target.Depth >> mip, 1),
+                },
+            };
+            if (region is { } box)
+            {
+                copy.ImageOffset = new() { X = (int)box.Left, Y = (int)box.Top, Z = (int)box.Front };
+                copy.ImageExtent = new() { Width = box.Right - box.Left, Height = box.Bottom - box.Top, Depth = box.Back - box.Front };
+            }
+            Api.CmdCopyBufferToImage(Cmd, slice.Buffer, target.Handle, VkImageLayout.General, 1, &copy);
+            Barrier();
+        }
+
+        /// <summary>Returns memory to write the new contents into; they are copied to the resource by <see cref="Unmap"/>.</summary>
+        public MappedSubresource Map(IResource resource, int subresourceIndex, Map mode)
+        {
+            ulong size;
+            uint rowPitch;
+            switch (resource)
+            {
+                case Texture2D texture:
+                    rowPitch = (uint)(texture.Width * BytesPerPixel(texture.Format));
+                    size = (ulong)rowPitch * (ulong)texture.Height;
+                    break;
+
+                case IDeviceBuffer buffer:
+                    size = buffer.Buffer.Size;
+                    rowPitch = (uint)size;
+                    break;
+
+                default:
+                    throw new NotSupportedException($"Cannot map {resource.GetType().Name}.");
+            }
+
+            var slice = VulkanDeviceManager.Ring.Allocate(size, 16);
+            mapped.Add(resource, slice);
+            mappedSizes.Add(resource, size);
+            return new() { PData = slice.Data, RowPitch = rowPitch, DepthPitch = (uint)size };
+        }
+
+        public void Unmap(IResource resource, int subresourceIndex) => Unmap(resource, subresourceIndex, ulong.MaxValue);
+
+        /// <param name="writtenBytes">Only this many bytes from the start are copied.</param>
+        public void Unmap(IResource resource, int subresourceIndex, ulong writtenBytes)
+        {
+            if (!mapped.Remove(resource, out var slice) || !mappedSizes.Remove(resource, out var size)) return;
+
+            if (resource is Texture2D texture)
+            {
+                CopyToImage(slice, texture.Image, 0, subresourceIndex);
+            }
+            else if (Math.Min(size, writtenBytes) != 0)
+            {
+                CopyToBuffer(slice, ((IDeviceBuffer)resource).Buffer, 0, Math.Min(size, writtenBytes));
+            }
+        }
+
         public void UpdateSubresource(IResource buffer, uint dstSubresource, Box* box, void* srcData, uint srcRowPitch, uint srcDepthPitch)
         {
-            context.UpdateSubresource((ID3D11Resource*)buffer.NativePointer, dstSubresource, box, srcData, srcRowPitch, srcDepthPitch);
+            if (buffer is IDeviceBuffer device)
+            {
+                ulong start = box != null ? box->Left : 0;
+                ulong length = box != null ? box->Right - box->Left : device.Buffer.Size;
+                UploadBuffer(device.Buffer, start, srcData, length);
+                return;
+            }
+
+            GpuImage image = buffer switch
+            {
+                Texture1D texture => texture.Image,
+                Texture2D texture => texture.Image,
+                Texture3D texture => texture.Image,
+                _ => throw new NotSupportedException($"Cannot update {buffer.GetType().Name}."),
+            };
+            int mip = (int)dstSubresource % image.MipLevels;
+            int layer = (int)dstSubresource / image.MipLevels;
+            Box region = box != null ? *box : new(0, 0, 0, (uint)Math.Max(image.Width >> mip, 1), (uint)Math.Max(image.Height >> mip, 1), (uint)Math.Max(image.Depth >> mip, 1));
+
+            int rowSize = (int)(region.Right - region.Left) * BytesPerPixel((Format)image.Format);
+            int rows = (int)(region.Bottom - region.Top);
+            int depth = (int)(region.Back - region.Front);
+            if (rowSize <= 0 || rows <= 0 || depth <= 0) return;
+
+            var slice = VulkanDeviceManager.Ring.Allocate((ulong)rowSize * (ulong)rows * (ulong)depth, 16);
+            for (int z = 0; z < depth; z++)
+            {
+                for (int y = 0; y < rows; y++)
+                {
+                    byte* source = (byte*)srcData + (long)z * srcDepthPitch + (long)y * srcRowPitch;
+                    System.Buffer.MemoryCopy(source, (byte*)slice.Data + (z * rows + y) * rowSize, rowSize, rowSize);
+                }
+            }
+            CopyToImage(slice, image, mip, layer, region);
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void ClearDepthStencilView(IDepthStencilView depthStencilView, ClearFlag flags, float depth, byte stencil)
+        public void Write(IBuffer buffer, void* value, int size) => Write(buffer, value, size, Vulkan.Map.WriteDiscard);
+
+        public void Write(IBuffer buffer, void* value, int size, Map flags)
         {
-            context.ClearDepthStencilView((ID3D11DepthStencilView*)depthStencilView.NativePointer, (uint)flags, depth, stencil);
+            UploadBuffer(((IDeviceBuffer)buffer).Buffer, 0, value, (ulong)size);
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Write<T>(IBuffer buffer, T value) where T : unmanaged => Write(buffer, &value, sizeof(T));
+
+        public void Write<T>(IBuffer buffer, T* value, int size) where T : unmanaged => Write(buffer, (void*)value, size * sizeof(T));
+
+        public void Write<T>(IBuffer buffer, T* value, int size, Map flags) where T : unmanaged => Write(buffer, (void*)value, size * sizeof(T), flags);
+
+        internal static int BytesPerPixel(Format format) => format switch
+        {
+            Format.R32G32B32A32Float or Format.R32G32B32A32Uint or Format.R32G32B32A32Sint => 16,
+            Format.R16G16B16A16Float or Format.R32G32Float or Format.R32G32Uint or Format.R32G32Sint => 8,
+            Format.R8Unorm => 1,
+            Format.R16Uint or Format.R16Float => 2,
+            Format.R32G32B32Float or Format.R32G32B32Uint or Format.R32G32B32Sint => 12,
+            _ => 4,
+        };
+
+        #endregion Uploads
+
+        #region Targets
+
         public void ClearRenderTargetView(IRenderTargetView renderTargetView, Vector4 value)
         {
-            context.ClearRenderTargetView((ID3D11RenderTargetView*)renderTargetView.NativePointer, (float*)&value);
+            var view = renderTargetView.RTV;
+            EndRendering();
+            Barrier();
+            VkClearColorValue color = default;
+            *(Vector4*)&color = value;
+            var range = view.Image!.Range(view.BaseLayer, view.LayerCount);
+            Api.CmdClearColorImage(Cmd, view.Image.Handle, VkImageLayout.General, &color, 1, &range);
+            Barrier();
+        }
+
+        public void ClearDepthStencilView(IDepthStencilView depthStencilView, ClearFlag flags, float depth, byte stencil)
+        {
+            var view = depthStencilView.DSV;
+            EndRendering();
+            Barrier();
+            VkClearDepthStencilValue value = new() { Depth = depth, Stencil = stencil };
+            var range = view.Image!.Range();
+            Api.CmdClearDepthStencilImage(Cmd, view.Image.Handle, VkImageLayout.General, &value, 1, &range);
+            Barrier();
         }
 
         public void SetRenderTarget(IRenderTargetView? rtv, IDepthStencilView? dsv = null)
         {
-            ID3D11RenderTargetView* pRtv = (ID3D11RenderTargetView*)(rtv?.NativePointer ?? 0);
-            ID3D11DepthStencilView* pDsv = (ID3D11DepthStencilView*)(dsv?.NativePointer ?? 0);
-            context.OMSetRenderTargets(1, &pRtv, pDsv);
+            EndRendering();
+            targetCount = rtv == null ? 0 : 1;
+            targets[0] = rtv?.RTV;
+            depthTarget = dsv?.DSV;
         }
 
         public void SetRenderTargets<T>(Span<T> rtvs, IDepthStencilView? dsv = null) where T : IRenderTargetView
         {
-            ID3D11RenderTargetView** ppRtv = stackalloc ID3D11RenderTargetView*[Hexa.NET.D3D11.D3D11.D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
-            ID3D11DepthStencilView* pDsv = (ID3D11DepthStencilView*)(dsv?.NativePointer ?? 0);
-
+            EndRendering();
+            targetCount = rtvs.Length;
             for (int i = 0; i < rtvs.Length; i++)
             {
-                ppRtv[i] = (ID3D11RenderTargetView*)rtvs[i].NativePointer;
+                targets[i] = rtvs[i].RTV;
             }
-
-            context.OMSetRenderTargets((uint)rtvs.Length, ppRtv, pDsv);
+            depthTarget = dsv?.DSV;
         }
 
-        public void SetPipelineState(D3D11PipelineState? state)
+        private void BeginRendering()
+        {
+            if (rendering) return;
+
+            Barrier();
+
+            uint width = uint.MaxValue, height = uint.MaxValue, layers = uint.MaxValue;
+            var attachments = stackalloc VkRenderingAttachmentInfo[MaxTargets];
+            for (int i = 0; i < targetCount; i++)
+            {
+                var view = targets[i]!;
+                attachments[i] = Attachment(view);
+                width = Math.Min(width, (uint)view.Width);
+                height = Math.Min(height, (uint)view.Height);
+                layers = Math.Min(layers, (uint)view.LayerCount);
+            }
+
+            VkRenderingAttachmentInfo depth = default;
+            if (depthTarget != null)
+            {
+                depth = Attachment(depthTarget);
+                width = Math.Min(width, (uint)depthTarget.Width);
+                height = Math.Min(height, (uint)depthTarget.Height);
+                layers = Math.Min(layers, (uint)depthTarget.LayerCount);
+            }
+
+            renderArea = new() { Extent = new() { Width = width, Height = height } };
+            VkRenderingInfo info = new()
+            {
+                SType = VkStructureType.RenderingInfo,
+                RenderArea = renderArea,
+                LayerCount = layers,
+                ColorAttachmentCount = (uint)targetCount,
+                PColorAttachments = attachments,
+                PDepthAttachment = depthTarget != null ? &depth : null,
+            };
+            Api.CmdBeginRendering(Cmd, &info);
+            rendering = true;
+        }
+
+        private static VkRenderingAttachmentInfo Attachment(ResourceView view) => new()
+        {
+            SType = VkStructureType.RenderingAttachmentInfo,
+            ImageView = view.AttachmentView,
+            ImageLayout = VkImageLayout.General,
+            LoadOp = VkAttachmentLoadOp.Load,
+            StoreOp = VkAttachmentStoreOp.Store,
+        };
+
+        public void EndRendering()
+        {
+            if (!rendering) return;
+            Api.CmdEndRendering(Cmd);
+            rendering = false;
+        }
+
+        #endregion Targets
+
+        #region State
+
+        public void SetViewport(Viewport viewport) => this.viewport = viewport;
+
+        public void SetViewports(uint count, Viewport* viewports)
+        {
+            if (count > 1) throw new NotSupportedException("Only a single viewport is implemented.");
+            viewport = count == 0 ? default : viewports[0];
+        }
+
+        public void SetScissorRect(int left, int top, int right, int bottom)
+        {
+            scissor = new()
+            {
+                Offset = new() { X = left, Y = top },
+                Extent = new() { Width = (uint)Math.Max(right - left, 0), Height = (uint)Math.Max(bottom - top, 0) },
+            };
+        }
+
+        public void SetPipelineState(VulkanPipelineState? state)
         {
             if (lastState == state) return;
-            lastState?.UnsetState(context);
-            state?.SetState(context);
+            lastState?.UnsetState(this);
+            state?.SetState(this);
             lastState = state;
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void SetGraphicsPipelineState(GraphicsPipelineState? pso) => SetPipelineState(pso);
+
+        public void SetComputePipelineState(ComputePipelineState? pso) => SetPipelineState(pso);
+
+        public void SetVertexBuffer(IBuffer? vertexBuffer, uint stride) => SetVertexBuffer(0, vertexBuffer, stride, 0);
+
+        public void SetVertexBuffer(uint slot, IBuffer? vertexBuffer, uint stride) => SetVertexBuffer(slot, vertexBuffer, stride, 0);
+
+        public void SetVertexBuffer(uint slot, IBuffer? vertexBuffer, uint stride, uint offset)
+        {
+            vertexBuffers[slot] = (vertexBuffer, stride, offset);
+        }
+
+        public void SetVertexBuffer(IBuffer? vertexBuffer, uint stride, uint offset) => SetVertexBuffer(0, vertexBuffer, stride, offset);
+
+        public void SetVertexBuffers<T>(uint slot, Span<T> vertexBuffers, uint stride, uint offset) where T : IBuffer
+        {
+            for (int i = 0; i < vertexBuffers.Length; i++)
+            {
+                SetVertexBuffer(slot + (uint)i, vertexBuffers[i], stride, offset);
+            }
+        }
+
+        public void SetIndexBuffer(IBuffer? indexBuffer, Format format, int offset)
+        {
+            this.indexBuffer = indexBuffer;
+            indexFormat = format;
+            indexOffset = offset;
+        }
+
+        public void ClearState()
+        {
+            EndRendering();
+            targetCount = 0;
+            depthTarget = null;
+            lastState = null;
+            GraphicsState = null;
+            ComputeState = null;
+            indexBuffer = null;
+            Array.Clear(vertexBuffers);
+        }
+
+        #endregion State
+
+        #region Draw
+
+        private bool PrepareDraw()
+        {
+            var state = GraphicsState;
+            if (state == null || !state.IsValid || (targetCount == 0 && depthTarget == null)) return false;
+            if (viewport.Width <= 0 || viewport.Height <= 0) return false;
+
+            BeginRendering();
+
+            GraphicsPipelineState.TargetFormats formats = default;
+            formats.Count = targetCount;
+            if (targetCount > 0) formats.C0 = targets[0]!.Image!.Format;
+            if (targetCount > 1) formats.C1 = targets[1]!.Image!.Format;
+            if (targetCount > 2) formats.C2 = targets[2]!.Image!.Format;
+            if (targetCount > 3) formats.C3 = targets[3]!.Image!.Format;
+            formats.Depth = depthTarget?.Image!.Format ?? VkFormat.Undefined;
+
+            var cmd = Cmd;
+            Api.CmdBindPipeline(cmd, VkPipelineBindPoint.Graphics, state.GetPipeline(formats));
+
+            // Negative height gives D3D's y-up clip space.
+            VkViewport vp = new()
+            {
+                X = viewport.X,
+                Y = viewport.Y + viewport.Height,
+                Width = viewport.Width,
+                Height = -viewport.Height,
+                MinDepth = viewport.MinDepth,
+                MaxDepth = viewport.MaxDepth,
+            };
+            Api.CmdSetViewport(cmd, 0, 1, &vp);
+            VkRect2D rect = state.Description.Rasterizer.ScissorEnable ? scissor : renderArea;
+            Api.CmdSetScissor(cmd, 0, 1, &rect);
+
+            var blendFactor = state.BlendFactor;
+            Api.CmdSetBlendConstants(cmd, &blendFactor);
+            Api.CmdSetStencilReference(cmd, VkStencilFaceFlags.FrontAndBack, state.StencilRef);
+
+            for (int i = 0; state.HasVertexInput && i < MaxVertexBuffers; i++)
+            {
+                var (buffer, stride, offset) = vertexBuffers[i];
+                if (buffer == null) continue;
+                var range = buffer.GetRange(0);
+                VkBuffer handle = new((nint)range.Buffer);
+                VkDeviceSize bufferOffset = (range.Offset + offset).ToDeviceSize();
+                VkDeviceSize bufferStride = ((ulong)stride).ToDeviceSize();
+                Api.CmdBindVertexBuffers2(cmd, (uint)i, 1, &handle, &bufferOffset, (VkDeviceSize*)null, &bufferStride);
+            }
+
+            state.Layout.Push(cmd, VkPipelineBindPoint.Graphics, state.Bindings);
+            return true;
+        }
+
+        private bool BindIndexBuffer()
+        {
+            if (indexBuffer == null) return false;
+            var range = indexBuffer.GetRange(0);
+            Api.CmdBindIndexBuffer(Cmd, new VkBuffer((nint)range.Buffer), (range.Offset + (ulong)indexOffset).ToDeviceSize(), indexFormat == Format.R16Uint ? VkIndexType.Uint16 : VkIndexType.Uint32);
+            return true;
+        }
+
+        public void DrawInstanced(uint vertexCount, uint instanceCount, uint vertexOffset, uint instanceOffset)
+        {
+            if (!PrepareDraw()) return;
+            Api.CmdDraw(Cmd, vertexCount, instanceCount, vertexOffset, instanceOffset);
+        }
+
+        public void DrawIndexedInstanced(uint indexCount, uint instanceCount, uint indexOffset, int vertexOffset, uint instanceOffset)
+        {
+            if (!PrepareDraw() || !BindIndexBuffer()) return;
+            Api.CmdDrawIndexed(Cmd, indexCount, instanceCount, indexOffset, vertexOffset, instanceOffset);
+        }
+
         public void Dispatch(uint threadGroupCountX, uint threadGroupCountY, uint threadGroupCountZ)
         {
-            context.Dispatch(threadGroupCountX, threadGroupCountY, threadGroupCountZ);
+            if (!PrepareDispatch()) return;
+            Api.CmdDispatch(Cmd, threadGroupCountX, threadGroupCountY, threadGroupCountZ);
+            Barrier();
+        }
+
+        private static VkBuffer Handle(IBuffer buffer, out ulong offset)
+        {
+            var range = buffer.GetRange(0);
+            offset = range.Offset;
+            return new((nint)range.Buffer);
+        }
+
+        public void DrawInstancedIndirect(IBuffer bufferForArgs, uint alignedByteOffsetForArgs)
+        {
+            if (!PrepareDraw()) return;
+            var buffer = Handle(bufferForArgs, out var offset);
+            Api.CmdDrawIndirect(Cmd, buffer, (offset + alignedByteOffsetForArgs).ToDeviceSize(), 1, 16);
+        }
+
+        /// <param name="bufferForArgs">A <c>VkBuffer</c> handle.</param>
+        public void DrawInstancedIndirect(void* bufferForArgs, uint alignedByteOffsetForArgs)
+        {
+            if (!PrepareDraw()) return;
+            Api.CmdDrawIndirect(Cmd, new VkBuffer((nint)bufferForArgs), ((ulong)alignedByteOffsetForArgs).ToDeviceSize(), 1, 16);
+        }
+
+        public void DrawIndexedInstancedIndirect(IBuffer bufferForArgs, uint alignedByteOffsetForArgs)
+        {
+            if (!PrepareDraw() || !BindIndexBuffer()) return;
+            var buffer = Handle(bufferForArgs, out var offset);
+            Api.CmdDrawIndexedIndirect(Cmd, buffer, (offset + alignedByteOffsetForArgs).ToDeviceSize(), 1, 20);
+        }
+
+        /// <param name="bufferForArgs">A <c>VkBuffer</c> handle.</param>
+        public void DrawIndexedInstancedIndirect(void* bufferForArgs, uint alignedByteOffsetForArgs)
+        {
+            if (!PrepareDraw() || !BindIndexBuffer()) return;
+            Api.CmdDrawIndexedIndirect(Cmd, new VkBuffer((nint)bufferForArgs), ((ulong)alignedByteOffsetForArgs).ToDeviceSize(), 1, 20);
+        }
+
+        private bool PrepareDispatch()
+        {
+            var state = ComputeState;
+            if (state == null || !state.IsValid) return false;
+            EndRendering();
+            Barrier();
+            Api.CmdBindPipeline(Cmd, VkPipelineBindPoint.Compute, state.Pipeline.Handle);
+            state.Pipeline.Layout.Push(Cmd, VkPipelineBindPoint.Compute, state.Bindings);
+            return true;
         }
 
         public void DispatchIndirect(IBuffer dispatchArgs, uint offset)
         {
-            context.DispatchIndirect((ID3D11Buffer*)dispatchArgs.NativePointer, offset);
+            if (!PrepareDispatch()) return;
+            var buffer = Handle(dispatchArgs, out var start);
+            Api.CmdDispatchIndirect(Cmd, buffer, (start + offset).ToDeviceSize());
+            Barrier();
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void DrawIndexedInstanced(uint indexCount, uint instanceCount, uint indexOffset, int vertexOffset, uint instanceOffset)
+        /// <summary>Renders something that records its own commands (ImGui) into the current targets.</summary>
+        public void RecordInRendering(Action<VkCommandBuffer> record)
         {
-            context.DrawIndexedInstanced(indexCount, instanceCount, indexOffset, vertexOffset, instanceOffset);
+            if (targetCount == 0) return;
+            BeginRendering();
+            record(Cmd);
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void DrawIndexedInstancedIndirect(IBuffer bufferForArgs, uint alignedByteOffsetForArgs)
-        {
-            context.DrawIndexedInstancedIndirect((ID3D11Buffer*)bufferForArgs.NativePointer, alignedByteOffsetForArgs);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void DrawIndexedInstancedIndirect(void* bufferForArgs, uint alignedByteOffsetForArgs)
-        {
-            context.DrawIndexedInstancedIndirect((ID3D11Buffer*)bufferForArgs, alignedByteOffsetForArgs);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void DrawInstanced(uint vertexCount, uint instanceCount, uint vertexOffset, uint instanceOffset)
-        {
-            context.DrawInstanced(vertexCount, instanceCount, vertexOffset, instanceOffset);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void DrawInstancedIndirect(IBuffer bufferForArgs, uint alignedByteOffsetForArgs)
-        {
-            context.DrawInstancedIndirect((ID3D11Buffer*)bufferForArgs.NativePointer, alignedByteOffsetForArgs);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void DrawInstancedIndirect(void* bufferForArgs, uint alignedByteOffsetForArgs)
-        {
-            context.DrawInstancedIndirect((ID3D11Buffer*)bufferForArgs, alignedByteOffsetForArgs);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void SetIndexBuffer(IBuffer? indexBuffer, Format format, int offset)
-        {
-#nullable disable
-            ID3D11Buffer* buffer = (ID3D11Buffer*)indexBuffer?.NativePointer;
-#nullable enable
-            context.IASetIndexBuffer(buffer, format, (uint)offset);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public MappedSubresource Map(IResource resource, int subresourceIndex, Map mode, MapFlag flags)
-        {
-            MappedSubresource data;
-            context.Map((ID3D11Resource*)resource.NativePointer, (uint)subresourceIndex, mode, (uint)flags, &data);
-            return data;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Unmap(IResource resource, int subresourceIndex)
-        {
-            context.Unmap((ID3D11Resource*)resource.NativePointer, (uint)subresourceIndex);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void SetScissorRect(int x, int y, int z, int w)
-        {
-            Rect32 rect = new(x, y, z, w);
-            context.RSSetScissorRects(1, &rect);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void SetVertexBuffer(IBuffer? vertexBuffer, uint stride)
-        {
-            uint ustride = stride;
-            uint uoffset = 0;
-#nullable disable
-            ID3D11Buffer* buffer = (ID3D11Buffer*)vertexBuffer?.NativePointer;
-#nullable enable
-            context.IASetVertexBuffers(0, 1, &buffer, &ustride, &uoffset);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void SetVertexBuffer(IBuffer? vertexBuffer, uint stride, uint offset)
-        {
-            uint ustride = stride;
-            uint uoffset = offset;
-#nullable disable
-            ID3D11Buffer* buffer = (ID3D11Buffer*)vertexBuffer?.NativePointer;
-#nullable enable
-            context.IASetVertexBuffers(0, 1, &buffer, &ustride, &uoffset);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void SetVertexBuffer(uint slot, IBuffer? vertexBuffer, uint stride)
-        {
-            uint uslot = slot;
-            uint ustride = stride;
-            uint uoffset = 0;
-#nullable disable
-            ID3D11Buffer* buffer = (ID3D11Buffer*)vertexBuffer?.NativePointer;
-#nullable enable
-            context.IASetVertexBuffers(uslot, 1, &buffer, &ustride, &uoffset);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void SetVertexBuffers<T>(uint slot, Span<T> vertexBuffers, uint stride, uint offset) where T : IBuffer
-        {
-            ID3D11Buffer** buffers = stackalloc ID3D11Buffer*[vertexBuffers.Length];
-
-            for (int i = 0; i < vertexBuffers.Length; i++)
-            {
-                buffers[i] = (ID3D11Buffer*)vertexBuffers[i].NativePointer;
-            }
-
-            uint uslot = slot;
-            uint ustride = stride;
-            uint uoffset = offset;
-
-            context.IASetVertexBuffers(uslot, (uint)vertexBuffers.Length, buffers, &ustride, &uoffset);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void SetVertexBuffer(uint slot, IBuffer? vertexBuffer, uint stride, uint offset)
-        {
-            uint uslot = slot;
-            uint ustride = stride;
-            uint uoffset = offset;
-#nullable disable
-            ID3D11Buffer* buffer = (ID3D11Buffer*)vertexBuffer?.NativePointer;
-#nullable enable
-            context.IASetVertexBuffers(uslot, 1, &buffer, &ustride, &uoffset);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void SetViewport(Viewport viewport)
-        {
-            var vp = Helper.Convert(viewport);
-            context.RSSetViewports(1, &vp);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void SetViewports(uint count, Viewport* viewports)
-        {
-            Hexa.NET.D3D11.Viewport* vps = stackalloc Hexa.NET.D3D11.Viewport[(int)count];
-            Helper.Convert(viewports, vps, count);
-            context.RSSetViewports(count, vps);
-        }
-
-        public void SetGraphicsPipelineState(GraphicsPipelineState? pso)
-        {
-            SetPipelineState(pso);
-        }
-
-        public void SetComputePipelineState(ComputePipelineState? pso)
-        {
-            SetPipelineState(pso);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Write(IBuffer buffer, void* value, int size)
-        {
-            Hexa.NET.D3D11.MappedSubresource data;
-            ID3D11Resource* resource = (ID3D11Resource*)buffer.NativePointer;
-            context.Map(resource, 0, Hexa.NET.D3D11.Map.WriteDiscard, 0, &data).ThrowIf();
-            Buffer.MemoryCopy(value, data.PData, data.RowPitch, size);
-            context.Unmap(resource, 0);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Write(IBuffer buffer, void* value, int size, Map flags)
-        {
-            Hexa.NET.D3D11.MappedSubresource data;
-            ID3D11Resource* resource = (ID3D11Resource*)buffer.NativePointer;
-            context.Map(resource, 0, flags, 0, &data).ThrowIf();
-            Buffer.MemoryCopy(value, data.PData, data.RowPitch, size);
-            context.Unmap(resource, 0);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Write<T>(IBuffer buffer, T value) where T : unmanaged
-        {
-            MappedSubresource data;
-            ID3D11Resource* resource = (ID3D11Resource*)buffer.NativePointer;
-            context.Map(resource, 0, Hexa.NET.D3D11.Map.WriteDiscard, 0, &data).ThrowIf();
-
-            Buffer.MemoryCopy(&value, data.PData, data.RowPitch, sizeof(T));
-
-            context.Unmap(resource, 0);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Write<T>(IBuffer buffer, T* value, int size) where T : unmanaged
-        {
-            MappedSubresource data;
-            ID3D11Resource* resource = (ID3D11Resource*)buffer.NativePointer;
-            context.Map(resource, 0, Hexa.NET.D3D11.Map.WriteDiscard, 0, &data).ThrowIf();
-            Buffer.MemoryCopy(value, data.PData, data.RowPitch, size * sizeof(T));
-            context.Unmap(resource, 0);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Write<T>(IBuffer buffer, T* value, int size, Map flags) where T : unmanaged
-        {
-            MappedSubresource data;
-            ID3D11Resource* resource = (ID3D11Resource*)buffer.NativePointer;
-            context.Map(resource, 0, flags, 0, &data).ThrowIf();
-            Buffer.MemoryCopy(value, data.PData, data.RowPitch, size * sizeof(T));
-            context.Unmap(resource, 0);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void ClearState()
-        {
-            context.ClearState();
-        }
-    }
-
-    public class Helper
-    {
-        public static Hexa.NET.D3D11.Viewport Convert(Viewport viewport)
-        {
-            return new()
-            {
-                TopLeftX = viewport.X,
-                TopLeftY = viewport.Y,
-                Width = viewport.Width,
-                Height = viewport.Height,
-                MinDepth = viewport.MinDepth,
-                MaxDepth = viewport.MaxDepth
-            };
-        }
-
-        public static unsafe void Convert(Viewport* viewports, Hexa.NET.D3D11.Viewport* vps, uint count)
-        {
-            for (int i = 0; i < count; i++)
-            {
-                vps[i] = Convert(viewports[i]);
-            }
-        }
+        #endregion Draw
     }
 }

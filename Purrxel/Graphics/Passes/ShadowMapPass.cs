@@ -1,10 +1,9 @@
 ﻿namespace Purrxel.Graphics.Passes
 {
-    using Hexa.NET.DXGI;
     using Purrxel.Engine.Core;
     using Purrxel.Engine.Graphics;
     using Purrxel.Engine.Graphics.Buffers;
-    using Purrxel.Engine.Graphics.D3D11;
+    using Purrxel.Engine.Graphics.Vulkan;
     using Purrxel.Engine.Lights;
     using Purrxel.Engine.Scenes;
     using Purrxel.Graphics.Effects;
@@ -27,7 +26,7 @@
             copyEffect = new(CopyFilter.None);
             reprojectEffect = new();
             clearSliceEffect = new();
-            D3D11GlobalResourceList.SetCBV("CSMCascadeBuffer", csmBuffer);
+            GlobalResourceList.SetCBV("CSMCascadeBuffer", csmBuffer);
         }
 
         protected override void DisposeCore()
@@ -36,7 +35,7 @@
             copyEffect.Dispose();
             reprojectEffect.Dispose();
             clearSliceEffect.Dispose();
-            D3D11GlobalResourceList.SetCBV("CSMCascadeBuffer", null);
+            GlobalResourceList.SetCBV("CSMCascadeBuffer", null);
         }
 
         public override void Execute(GraphicsContext context, Scene scene, Camera camera, GraphResourceBuilder creator)
@@ -50,7 +49,7 @@
 
             DoDirectional(context, directionalLight, scene.LightSystem, camera, scene);
 
-            D3D11GlobalResourceList.SetSRV("CSMDepthBuffer", directionalLight.ShadowMap);
+            GlobalResourceList.SetSRV("CSMDepthBuffer", directionalLight.ShadowMap);
         }
 
         private void DoDirectional(GraphicsContext context, DirectionalLight directionalLight, LightSystem lights, Camera camera, Scene scene)
@@ -65,7 +64,7 @@
             var csmDepthBuffer = directionalLight.DepthStencil!;
 
             clearSliceEffect.Clear(context, map.UAV!, (uint)map.Width, (uint)map.Height, (uint)map.ArraySize, cascadeMask);
-            context.ClearDepthStencilView(csmDepthBuffer.DSV, Hexa.NET.D3D11.ClearFlag.Depth, 1, 0);
+            context.ClearDepthStencilView(csmDepthBuffer.DSV, Purrxel.Engine.Graphics.Vulkan.ClearFlag.Depth, 1, 0);
 
             context.SetRenderTarget(map.RTV, csmDepthBuffer.DSV);
             context.SetViewport(map.Viewport);

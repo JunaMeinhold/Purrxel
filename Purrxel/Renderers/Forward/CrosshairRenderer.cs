@@ -1,12 +1,10 @@
 ﻿namespace Purrxel.Renderers.Forward
 {
-    using Hexa.NET.D3D11;
-    using Hexa.NET.DXGI;
     using Hexa.NET.Mathematics;
     using Purrxel.Engine.Core;
     using Purrxel.Engine.Graphics;
     using Purrxel.Engine.Graphics.Buffers;
-    using Purrxel.Engine.Graphics.D3D11;
+    using Purrxel.Engine.Graphics.Vulkan;
     using Purrxel.Engine.Scenes;
     using System.Numerics;
 
